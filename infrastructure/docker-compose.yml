@@ -1,0 +1,108 @@
+# PatramIQ local stack. Run ../backend/scripts/dev_bootstrap.sh first (dev secrets + TLS).
+#   docker compose -f infrastructure/docker-compose.yml up --build
+#
+# Network layout:
+#   data  (internal: no internet egress)  postgres, qdrant, api
+#   edge                                   api only (egress for Anthropic/Patram in later phases)
+# Only the API publishes a port, bound to 127.0.0.1.
+
+name: patramiq
+
+x-hardening: &hardening
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  postgres:
+    <<: *hardening
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    entrypoint: ["/bin/sh", "/opt/patramiq/start.sh"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_superuser_password
+      POSTGRES_INITDB_ARGS: "--auth-local=peer --auth-host=scram-sha-256"
+    secrets: [pg_superuser_password, pg_migrator_password, patramiq_db_password]
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./docker/postgres/start.sh:/opt/patramiq/start.sh:ro
+      - ./docker/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
+      - ./docker/certs/ca.crt:/tls-src/ca.crt:ro
+      - ./docker/certs/server.crt:/tls-src/server.crt:ro
+      - ./docker/certs/server.key:/tls-src/server.key:ro
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "patramiq"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  qdrant:
+    <<: *hardening
+    image: qdrant/qdrant:v1.21.0-unprivileged@sha256:fb311b3c104360680119824dd722ba596c89a9bea94abb05bbad6f00aaa261da
+    entrypoint: ["/bin/sh", "/opt/patramiq/start.sh"]
+    environment:
+      QDRANT__TELEMETRY_DISABLED: "true"
+    secrets: [patramiq_qdrant_api_key]
+    volumes:
+      - qdrant_data:/qdrant/storage
+      - ./docker/qdrant/start.sh:/opt/patramiq/start.sh:ro
+    cap_drop: [ALL]
+    networks: [data]
+
+  api:
+    <<: *hardening
+    build:
+      context: ../backend
+    image: patramiq-api:dev
+    user: "10001:10001"
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    cap_drop: [ALL]
+    environment:
+      PATRAMIQ_ENV: dev
+      PATRAMIQ_LOG_LEVEL: INFO
+      PATRAMIQ_TRUSTED_HOSTS: '["localhost","127.0.0.1"]'
+      PATRAMIQ_DB_HOST: postgres
+      PATRAMIQ_DB_NAME: patramiq
+      PATRAMIQ_DB_USER: patramiq_app
+      PATRAMIQ_DB_SSL_MODE: verify-full
+      PATRAMIQ_DB_SSL_ROOT_CERT: /etc/patramiq/ca.crt
+      PATRAMIQ_QDRANT_URL: http://qdrant:6333
+      # Qdrant is reachable only on the internal `data` network. TLS for Qdrant is a
+      # staging/prod requirement (see docs/architecture.md).
+      PATRAMIQ_QDRANT_ALLOW_INSECURE_TRANSPORT: "true"
+    secrets: [patramiq_db_password, patramiq_qdrant_api_key]
+    volumes:
+      - ./docker/certs/ca.crt:/etc/patramiq/ca.crt:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    networks: [data, edge]
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+secrets:
+  pg_superuser_password:
+    file: ./secrets/pg_superuser_password
+  pg_migrator_password:
+    file: ./secrets/pg_migrator_password
+  patramiq_db_password:
+    file: ./secrets/patramiq_db_password
+  patramiq_qdrant_api_key:
+    file: ./secrets/patramiq_qdrant_api_key
+
+networks:
+  data:
+    internal: true
+  edge: {}
+
+volumes:
+  pg_data: {}
+  qdrant_data: {}

@@ -1,0 +1,52 @@
+# PatramIQ
+
+Structure-aware, multilingual (English / Hindi / Hinglish) document intelligence and question answering. PatramIQ turns uploaded PDFs into page-cited, grounded answers, and abstains when the evidence is insufficient.
+
+**Status:** Phase 1 (backend foundation) is complete. See [docs/architecture.md](docs/architecture.md) for the architecture, threat model and roadmap.
+
+## Repository layout
+
+```
+backend/          FastAPI service (app/), tests/, scripts/, Dockerfile
+infrastructure/   docker-compose.yml and container config (Postgres TLS + roles, Qdrant)
+docs/             Architecture and decisions
+.github/workflows CI: lint, types, SAST, tests, dependency audit, secret scan, image scan
+```
+
+## Local development
+
+Requirements: [uv](https://docs.astral.sh/uv/), Docker with Compose v2.
+
+```bash
+cd backend
+uv sync                      # Python 3.12 venv from uv.lock
+uv run pytest                # unit + security tests (no Docker needed)
+uv run ruff check . && uv run mypy app
+```
+
+### Full stack (API + PostgreSQL + Qdrant)
+
+```bash
+bash backend/scripts/dev_bootstrap.sh     # dev-only random secrets + TLS certs (gitignored)
+docker compose -f infrastructure/docker-compose.yml up -d --build --wait
+curl http://127.0.0.1:8000/api/v1/health/ready
+cd backend && uv run pytest -m integration
+```
+
+The API is bound to `127.0.0.1:8000`. Postgres and Qdrant publish no host ports and sit on an internal network with no internet egress.
+
+## Configuration
+
+All settings use the `PATRAMIQ_` environment-variable prefix; see [backend/.env.example](backend/.env.example). Secrets are read from files under `/run/secrets/` named after the variable in lower case, for example `patramiq_db_password`. Never commit `.env` files or secrets.
+
+In `staging` and `prod`, the service refuses to start with insecure settings. That includes TLS verification disabled, a missing Qdrant API key, wildcard CORS or hosts, API docs exposed, or a superuser database role.
+
+## Dependencies
+
+`backend/pyproject.toml` and `backend/uv.lock` are the source of truth. `backend/requirements.txt` is exported with hashes for the Docker build. After changing dependencies, regenerate it:
+
+```bash
+cd backend && uv lock && uv export --format requirements-txt --no-dev --no-emit-project -o requirements.txt
+```
+
+CI fails if `requirements.txt` and `uv.lock` disagree.

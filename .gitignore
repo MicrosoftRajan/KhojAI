@@ -1,0 +1,40 @@
+# --- Secrets: never commit ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.srl
+secrets/
+infrastructure/docker/certs/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# --- Runtime data ---
+storage/
+data/
+*.log
+benchmarks/results/
+
+# --- Model caches ---
+.cache/
+hf_cache/
+
+# --- OS / editors ---
+.DS_Store
+.idea/
+.vscode/

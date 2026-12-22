@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Generates LOCAL DEVELOPMENT ONLY secrets and TLS material for docker compose.
+#   infrastructure/secrets/*        random passwords/keys (mode 600, gitignored)
+#   infrastructure/docker/certs/*   dev CA + Postgres server cert (gitignored)
+# Idempotent: existing files are kept. Never use these for staging/production.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+SECRETS="$ROOT/infrastructure/secrets"
+CERTS="$ROOT/infrastructure/docker/certs"
+umask 077
+mkdir -p "$SECRETS" "$CERTS"
+
+gen_secret() {
+  local f="$SECRETS/$1"
+  if [[ ! -s "$f" ]]; then
+    # URL-safe random value, no trailing newline.
+    openssl rand -base64 48 | tr -d '\n/+=' | head -c 40 > "$f"
+    echo "created secret: $1"
+  fi
+}
+
+gen_secret pg_superuser_password
+gen_secret pg_migrator_password
+gen_secret patramiq_db_password
+gen_secret patramiq_qdrant_api_key
+
+if [[ ! -s "$CERTS/server.crt" ]]; then
+  openssl req -x509 -new -nodes -newkey rsa:3072 -days 365 -sha256 \
+    -subj "/CN=PatramIQ Dev CA" -keyout "$CERTS/ca.key" -out "$CERTS/ca.crt" 2>/dev/null
+  openssl req -new -nodes -newkey rsa:3072 -sha256 \
+    -subj "/CN=postgres" -keyout "$CERTS/server.key" -out "$CERTS/server.csr" 2>/dev/null
+  printf 'subjectAltName=DNS:postgres,DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' \
+    > "$CERTS/server.ext"
+  openssl x509 -req -in "$CERTS/server.csr" -CA "$CERTS/ca.crt" -CAkey "$CERTS/ca.key" \
+    -CAcreateserial -days 365 -sha256 -extfile "$CERTS/server.ext" -out "$CERTS/server.crt" 2>/dev/null
+  rm -f "$CERTS/server.csr" "$CERTS/server.ext"
+  # Container processes (postgres start script, api uid 10001) must read these; the key is
+  # re-installed with 0600 inside the postgres container. The CA private key stays 600.
+  chmod 644 "$CERTS/ca.crt" "$CERTS/server.crt" "$CERTS/server.key"
+  echo "created dev CA and postgres server certificate"
+fi
+
+# Docker Desktop bind mounts keep host modes; secrets must be readable by container users.
+chmod 644 "$SECRETS"/*
+echo "done. secrets: $SECRETS  certs: $CERTS"

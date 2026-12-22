@@ -1,0 +1,6 @@
+# Build context is backend/: send only app/ and requirements.txt
+*
+!app/
+!requirements.txt
+**/__pycache__/
+**/*.py[cod]
