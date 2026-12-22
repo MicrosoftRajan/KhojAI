@@ -45,6 +45,18 @@ docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-com
 bash backend/scripts/run_integration_tests.sh
 ```
 
+## Documents (Phase 3)
+PDF upload and management. The API rules are in [docs/auth-contract.md §4](docs/auth-contract.md); also see [docs/document-lifecycle.md](docs/document-lifecycle.md) and [docs/storage-security.md](docs/storage-security.md).
+
+```bash
+curl -X POST "http://localhost:8000/api/v1/documents/upload?workspace_id=$WS" \
+  -H "Host: localhost" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/pdf" -H "X-PatramIQ-Filename: report.pdf" \
+  --data-binary @report.pdf
+```
+
+Uploaded files go to the `doc_storage` Docker volume (never served). To reconcile storage with the database and apply retention (dry run first), run `docker compose -f infrastructure/docker-compose.yml run --rm reconcile [--apply]`.
+
 ## Authentication contract
 Frontend and client rules (token storage, CSRF headers, single-flight refresh, error codes, throttles, native clients): see [docs/auth-contract.md](docs/auth-contract.md).
 
@@ -63,3 +75,4 @@ cd backend && uv lock && uv export --format requirements-txt --no-dev --no-emit-
 ```
 
 CI fails if `requirements.txt` and `uv.lock` disagree.
+# KhojAI
