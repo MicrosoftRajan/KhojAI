@@ -8,6 +8,7 @@ A server-side statement timeout bounds runaway queries.
 from __future__ import annotations
 
 import ssl
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import text
@@ -21,12 +22,11 @@ from sqlalchemy.ext.asyncio import (
 from app.config import Settings
 
 
-def build_ssl_context(settings: Settings) -> ssl.SSLContext | bool:
-    if settings.db_ssl_mode == "disable":
+def build_ssl_context(mode: str, root_cert: Path | None) -> ssl.SSLContext | bool:
+    if mode == "disable":
         return False
     ctx = ssl.create_default_context(
-        purpose=ssl.Purpose.SERVER_AUTH,
-        cafile=str(settings.db_ssl_root_cert) if settings.db_ssl_root_cert else None,
+        purpose=ssl.Purpose.SERVER_AUTH, cafile=str(root_cert) if root_cert else None
     )
     ctx.check_hostname = True
     ctx.verify_mode = ssl.CERT_REQUIRED
@@ -36,7 +36,7 @@ def build_ssl_context(settings: Settings) -> ssl.SSLContext | bool:
 
 def create_engine(settings: Settings) -> AsyncEngine:
     connect_args: dict[str, Any] = {
-        "ssl": build_ssl_context(settings),
+        "ssl": build_ssl_context(settings.db_ssl_mode, settings.db_ssl_root_cert),
         "timeout": settings.db_connect_timeout_s,
         "server_settings": {
             "application_name": "patramiq-api",

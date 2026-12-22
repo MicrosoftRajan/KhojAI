@@ -1,26 +1,42 @@
 """Application configuration.
 
 All configuration comes from environment variables (prefix ``PATRAMIQ_``) or, for secrets,
-from Docker/Kubernetes secret files mounted under ``/run/secrets`` (file name = field name).
-Secrets are typed as ``SecretStr`` so they are never rendered in reprs or logs.
+from Docker/Kubernetes secret files mounted under ``/run/secrets`` (file name = env var
+name in lower case, e.g. ``patramiq_db_password``). Secrets are typed as ``SecretStr`` so
+they are never rendered in reprs or logs.
 
 Non-development environments refuse to start with insecure settings (fail closed).
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
+import json
+import logging
 import os
+import re
+import secrets
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, PrivateAttr, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
 _SECRETS_DIR = "/run/secrets"
+_KID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+_MIN_KEY_BYTES = 32
 
 Environment = Literal["dev", "test", "staging", "prod"]
+
+logger = logging.getLogger(__name__)
+
+
+def _b64decode(value: str) -> bytes:
+    padded = value + "=" * (-len(value) % 4)
+    return base64.urlsafe_b64decode(padded.encode())
 
 
 class Settings(BaseSettings):
@@ -41,6 +57,7 @@ class Settings(BaseSettings):
     expose_docs: bool = False
 
     # --- HTTP hardening ---
+    # Also the allowlist for the Origin check on cookie-authenticated endpoints (CSRF).
     cors_allowed_origins: list[str] = Field(default_factory=list)
     trusted_hosts: list[str] = Field(default_factory=lambda: ["localhost", "127.0.0.1"])
     max_request_body_bytes: int = Field(default=1_048_576, gt=0)  # 1 MiB default for JSON APIs
@@ -69,9 +86,59 @@ class Settings(BaseSettings):
     # --- Health checks ---
     readiness_timeout_s: float = Field(default=3.0, gt=0)
 
+    # --- Access tokens (JWT, HS256) ---
+    # JSON object {"<kid>": "<base64url key of >= 32 bytes>", ...}; multiple keys allow
+    # rotation (verify with any, sign with the active one).
+    jwt_signing_keys: SecretStr | None = None
+    jwt_active_kid: str | None = None
+    jwt_issuer: str = "patramiq"
+    jwt_audience: str = "patramiq-api"
+    access_token_ttl_s: int = Field(default=600, ge=60, le=3600)
+
+    # --- Refresh tokens / sessions ---
+    refresh_token_ttl_s: int = Field(default=7 * 24 * 3600, ge=3600)
+    session_absolute_ttl_s: int = Field(default=30 * 24 * 3600, ge=3600)
+    refresh_cookie_secure: bool = True
+
+    # HMAC key for pseudonymising emails/IPs in auth events and throttling.
+    identifier_hash_key: SecretStr | None = None
+
+    # --- Password hashing (Argon2id, OWASP profile) ---
+    argon2_time_cost: int = Field(default=2, ge=1)
+    argon2_memory_kib: int = Field(default=19_456, ge=8_192)
+    argon2_parallelism: int = Field(default=1, ge=1)
+    password_hash_concurrency: int = Field(default=4, ge=1, le=32)
+
+    # --- Throttling (Postgres-backed, keyed on HMACs) ---
+    login_email_max_failures: int = Field(default=5, ge=1)
+    login_email_window_s: int = Field(default=900, ge=60)
+    login_backoff_max_s: int = Field(default=900, ge=1)
+    login_ip_max_attempts: int = Field(default=30, ge=1)
+    login_ip_window_s: int = Field(default=900, ge=60)
+    register_ip_max: int = Field(default=5, ge=1)
+    register_ip_window_s: int = Field(default=3600, ge=60)
+    member_add_max_per_hour: int = Field(default=30, ge=1)
+    refresh_ip_per_minute: int = Field(default=30, ge=1)
+
+    _jwt_keyring: dict[str, bytes] = PrivateAttr(default_factory=dict)
+    _active_kid: str = PrivateAttr(default="")
+    _identifier_key: bytes = PrivateAttr(default=b"")
+
     @property
     def is_production_like(self) -> bool:
         return self.env in ("staging", "prod")
+
+    @property
+    def jwt_keyring(self) -> dict[str, bytes]:
+        return dict(self._jwt_keyring)
+
+    @property
+    def jwt_signing_kid(self) -> str:
+        return self._active_kid
+
+    @property
+    def identifier_key(self) -> bytes:
+        return self._identifier_key
 
     def database_url(self) -> URL:
         """Build the async SQLAlchemy URL; URL.create escapes credentials safely."""
@@ -85,15 +152,63 @@ class Settings(BaseSettings):
         )
 
     @model_validator(mode="after")
+    def _load_crypto_material(self) -> Settings:
+        """Parse key material; generate ephemeral keys only outside staging/prod."""
+        if self.jwt_signing_keys is not None and self.jwt_signing_keys.get_secret_value():
+            try:
+                raw = json.loads(self.jwt_signing_keys.get_secret_value())
+            except json.JSONDecodeError as exc:
+                raise ValueError("jwt_signing_keys must be a JSON object") from exc
+            if not isinstance(raw, dict) or not raw:
+                raise ValueError("jwt_signing_keys must be a non-empty JSON object")
+            keyring: dict[str, bytes] = {}
+            for kid, encoded in raw.items():
+                if not isinstance(kid, str) or not _KID_RE.fullmatch(kid):
+                    raise ValueError("jwt_signing_keys contains an invalid kid")
+                try:
+                    key = _b64decode(str(encoded))
+                except (binascii.Error, ValueError) as exc:
+                    raise ValueError("jwt_signing_keys contains invalid base64") from exc
+                if len(key) < _MIN_KEY_BYTES:
+                    raise ValueError("each JWT signing key must be at least 32 bytes")
+                keyring[kid] = key
+            active = self.jwt_active_kid or (next(iter(keyring)) if len(keyring) == 1 else None)
+            if active is None or active not in keyring:
+                raise ValueError("jwt_active_kid must name a key in jwt_signing_keys")
+            self._jwt_keyring = keyring
+            self._active_kid = active
+        elif not self.is_production_like:
+            logger.warning("jwt_keys_ephemeral: tokens will not survive a restart")
+            self._jwt_keyring = {"ephemeral": secrets.token_bytes(32)}
+            self._active_kid = "ephemeral"
+
+        if self.identifier_hash_key is not None and self.identifier_hash_key.get_secret_value():
+            key_bytes = self.identifier_hash_key.get_secret_value().encode()
+            if len(key_bytes) < _MIN_KEY_BYTES:
+                raise ValueError("identifier_hash_key must be at least 32 bytes")
+            self._identifier_key = key_bytes
+        elif not self.is_production_like:
+            self._identifier_key = secrets.token_bytes(32)
+        return self
+
+    @model_validator(mode="after")
     def _enforce_secure_defaults(self) -> Settings:
-        if not self.is_production_like:
+        problems: list[str] = []
+        if self.session_absolute_ttl_s < self.refresh_token_ttl_s:
+            problems.append("session_absolute_ttl_s must be >= refresh_token_ttl_s")
+        if problems or not self.is_production_like:
+            if problems:
+                raise ValueError("Invalid configuration: " + "; ".join(problems))
             return self
 
-        problems: list[str] = []
         if self.expose_docs:
             problems.append("expose_docs must be false")
         if "*" in self.cors_allowed_origins:
             problems.append("cors_allowed_origins must not contain '*'")
+        if not self.cors_allowed_origins:
+            problems.append("cors_allowed_origins is required (Origin check for refresh)")
+        if any(not o.startswith("https://") for o in self.cors_allowed_origins):
+            problems.append("cors_allowed_origins must use https")
         if not self.trusted_hosts or "*" in self.trusted_hosts:
             problems.append("trusted_hosts must be an explicit allowlist")
         if self.db_ssl_mode != "verify-full":
@@ -102,14 +217,20 @@ class Settings(BaseSettings):
             problems.append("db_ssl_root_cert is required")
         if not self.db_password.get_secret_value():
             problems.append("db_password is required")
-        if self.db_user in ("postgres", "root"):
-            problems.append("db_user must be a least-privilege application role")
+        if self.db_user in ("postgres", "root", "patramiq_migrator"):
+            problems.append("db_user must be the least-privilege application role")
         if self.qdrant_api_key is None or not self.qdrant_api_key.get_secret_value():
             problems.append("qdrant_api_key is required")
         if self.qdrant_url.startswith("http://") and not self.qdrant_allow_insecure_transport:
             problems.append("qdrant_url must use https (or acknowledge an isolated network)")
         if self.log_level == "DEBUG":
             problems.append("log_level must not be DEBUG")
+        if not self._jwt_keyring:
+            problems.append("jwt_signing_keys is required")
+        if not self._identifier_key:
+            problems.append("identifier_hash_key is required")
+        if not self.refresh_cookie_secure:
+            problems.append("refresh_cookie_secure must be true")
 
         if problems:
             # Field names only; never echo values.

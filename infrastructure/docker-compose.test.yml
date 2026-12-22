@@ -1,0 +1,15 @@
+# TEST/DEV OVERLAY ONLY. Publishes Postgres on 127.0.0.1:55432 so the host test suite
+# can reach the database. TLS (verify-full against the dev CA) and SCRAM still apply.
+# Docker does not publish ports of containers attached only to an `internal` network,
+# so this overlay adds a non-internal `test_access` network to postgres. That weakens
+# the no-egress property of the base stack: never use this overlay outside a developer
+# machine or CI.
+#   docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.test.yml up -d --wait
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:55432:5432"
+    networks: [data, test_access]
+
+networks:
+  test_access: {}

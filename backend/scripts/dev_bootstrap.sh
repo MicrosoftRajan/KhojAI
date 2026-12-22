@@ -24,6 +24,16 @@ gen_secret pg_superuser_password
 gen_secret pg_migrator_password
 gen_secret patramiq_db_password
 gen_secret patramiq_qdrant_api_key
+gen_secret patramiq_identifier_hash_key
+
+# JWT key ring: {"<kid>": "<base64url 32 random bytes>"}. Rotate by adding a new kid and
+# setting PATRAMIQ_JWT_ACTIVE_KID; drop the old kid after one access-token TTL.
+if [[ ! -s "$SECRETS/patramiq_jwt_signing_keys" ]]; then
+  key="$(openssl rand -base64 32 | tr -d '\n=' | tr '/+' '_-')"
+  printf '{"dev1": "%s"}' "$key" > "$SECRETS/patramiq_jwt_signing_keys"
+  unset key
+  echo "created secret: patramiq_jwt_signing_keys"
+fi
 
 if [[ ! -s "$CERTS/server.crt" ]]; then
   openssl req -x509 -new -nodes -newkey rsa:3072 -days 365 -sha256 \

@@ -23,6 +23,9 @@ def make_settings(**overrides: Any) -> Settings:
         "qdrant_url": "http://127.0.0.1:1",
         "readiness_timeout_s": 2.0,
         "max_request_body_bytes": 1024,
+        # Cheap Argon2 for test speed; production uses the OWASP profile defaults.
+        "argon2_memory_kib": 8192,
+        "argon2_time_cost": 1,
     }
     base.update(overrides)
     return Settings(**base)

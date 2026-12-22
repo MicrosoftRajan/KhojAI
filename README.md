@@ -35,6 +35,19 @@ cd backend && uv run pytest -m integration
 
 The API is bound to `127.0.0.1:8000`. Postgres and Qdrant publish no host ports and sit on an internal network with no internet egress.
 
+### Database migrations & integration tests
+```bash
+# apply migrations (only the one-shot `migrate` service gets the migrator credential)
+docker compose -f infrastructure/docker-compose.yml run --rm migrate
+
+# integration suite: needs the test overlay (publishes Postgres on 127.0.0.1:55432)
+docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.test.yml up -d --build --wait
+bash backend/scripts/run_integration_tests.sh
+```
+
+## Authentication contract
+Frontend and client rules (token storage, CSRF headers, single-flight refresh, error codes, throttles, native clients): see [docs/auth-contract.md](docs/auth-contract.md).
+
 ## Configuration
 
 All settings use the `PATRAMIQ_` environment-variable prefix; see [backend/.env.example](backend/.env.example). Secrets are read from files under `/run/secrets/` named after the variable in lower case, for example `patramiq_db_password`. Never commit `.env` files or secrets.

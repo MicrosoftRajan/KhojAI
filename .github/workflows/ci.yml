@@ -88,16 +88,17 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Dev secrets + TLS (ephemeral, CI only)
         run: bash backend/scripts/dev_bootstrap.sh
-      - name: Start stack
-        run: docker compose -f infrastructure/docker-compose.yml up -d --build --wait --wait-timeout 180
-      - name: Integration tests
-        working-directory: backend
-        env:
-          PATRAMIQ_IT_BASE_URL: http://127.0.0.1:8000
-        run: uv sync --locked && uv run pytest -q -m integration
+      - name: Start stack (with test overlay publishing Postgres on 127.0.0.1:55432)
+        run: >-
+          docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.test.yml
+          up -d --build --wait --wait-timeout 180
+      - name: Migrate dev database via the one-shot migrate service
+        run: docker compose -f infrastructure/docker-compose.yml run --rm migrate
+      - name: Integration tests (fresh test DB, migrations, RLS/authz/auth flows)
+        run: uv --directory backend sync --locked && bash backend/scripts/run_integration_tests.sh
       - name: Logs on failure
         if: failure()
         run: docker compose -f infrastructure/docker-compose.yml logs --no-color
       - name: Tear down
         if: always()
-        run: docker compose -f infrastructure/docker-compose.yml down -v
+        run: docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.test.yml down -v

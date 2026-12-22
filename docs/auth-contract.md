@@ -1,0 +1,91 @@
+# PatramIQ authentication contract
+
+This contract is for frontend and client developers. All paths are under `/api/v1`.
+
+## 1. Tokens at a glance
+
+| | Access token | Refresh token |
+|---|---|---|
+| Form | JWT (HS256, `kid` header). Claims: `sub`, `sid`, `iss`, `aud`, `iat`, `nbf`, `exp`, `jti`, `typ`. No roles or PII | 256-bit opaque random value. The server stores only its SHA-256 |
+| Lifetime | 10 minutes (`expires_in`) | `MIN(now + 7 days, session.absolute_expires_at)`. The session's absolute lifetime is 30 days from login and never slides |
+| Transport (browser) | `Authorization: Bearer <token>` | Only in the `patramiq_refresh` cookie: `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth`, with `Max-Age` equal to the token's remaining lifetime |
+| Revocation | Checked on **every** request (session not revoked or expired, user active), so logout and reuse detection take effect immediately | Single use. Each refresh rotates it, and reusing a rotated token revokes the whole session |
+
+## 2. Browser contract (supported)
+
+**Storage**
+- Keep the access token **in memory only**: a JS variable or closure.
+- Never put it in `localStorage`, `sessionStorage`, IndexedDB, cookies you set yourself, URLs or logs.
+- After a page reload the access token is gone. Call refresh to get a new one.
+- JavaScript never sees the refresh token: the cookie is HttpOnly.
+
+**Calls that use the cookie: `POST /auth/refresh` and `POST /auth/logout`**
+- Send them with `fetch(..., { method: "POST", credentials: "include", headers: { "X-PatramIQ-CSRF": "1" } })`.
+- The browser sets `Origin` itself, and it must exactly match an entry in `PATRAMIQ_CORS_ALLOWED_ORIGINS` (scheme, host and port).
+- A missing or foreign `Origin`, or a missing header, gets **403 `csrf_failed`**.
+- `SameSite=Strict` stops the cookie from being sent on cross-site requests. The custom header forces a CORS preflight.
+
+**Refreshing**
+- **Single-flight:** keep one in-flight refresh promise and have every caller await it. Two concurrent refreshes with the same cookie count as token reuse, which **revokes the session** (401) on purpose.
+- Refresh proactively at about 80% of `expires_in`, or reactively. On a 401 from an API call, refresh once and retry the call once. If the refresh returns 401, send the user to login.
+- Tabs share the cookie. Coordinate refreshes across tabs (for example with `BroadcastChannel` or the Web Locks API) so that two tabs don't refresh at once.
+
+**Logout**
+- Call `POST /auth/logout`, then drop the in-memory access token.
+- The server revokes the session and clears the cookie.
+- Logout is idempotent: it always returns 204.
+
+**Status codes**
+
+| Code | Meaning | Client action |
+|---|---|---|
+| 401 `unauthenticated` / `invalid_credentials` | No token, bad token, expired, revoked, or wrong credentials (all deliberately identical) | Refresh once, then go to login |
+| 403 `csrf_failed` | Origin or CSRF header problem | Fix the client. Don't retry |
+| 403 `forbidden` / `self_role_change` | Member with too low a role, or changing your own role | Show an access error |
+| 404 `not_found` / `user_not_found` | Not found, **or** not a member (no existence oracle) | Treat as not found |
+| 409 | Conflict (`email_unavailable`, `already_member`, `last_owner`) | Show the message |
+| 422 (`validation_error`, `invalid_email`, `password_policy`, `invalid_cursor`) | Validation error. Unknown fields are rejected | Fix the request |
+| 429 `rate_limited` | Throttled. A `Retry-After` header gives the seconds to wait | Wait that long. Don't retry in a tight loop, because every attempt counts |
+
+**Throttles**
+- Throttles are stored in Postgres, so the limits are shared by every API instance.
+- Each request reserves its attempt atomically before any work starts.
+
+| Endpoint | Limit |
+|---|---|
+| Login, per email (known or not) | Exponential backoff after 5 attempts in 15 minutes, capped at 15 minutes. A successful login resets it |
+| Login, per IP | 30 attempts per 15 minutes |
+| Register, per IP | 5 per hour |
+| Refresh, per IP | 30 per minute |
+| Member add, per owner | 30 per hour |
+
+**Origin and deployment**
+- The SPA must be served from an allowlisted origin over HTTPS.
+- `localhost` is allowed in dev, because browsers treat it as a secure context.
+- Clients outside a browser (scripts, Postman) must send the same `Origin` and CSRF headers to use the cookie endpoints.
+
+## 3. Native mobile clients (NOT supported in Phase 2)
+
+Phase 2 has only the browser cookie flow. A native app should not embed a WebView to borrow it, and should not scrape the cookie. If native clients are added later, the design is:
+
+1. **A separate, config-gated endpoint pair**, for example `POST /auth/native/login` and `POST /auth/native/refresh`, disabled by default. The refresh token is returned and accepted **in the JSON body**, never as a cookie.
+2. **Browsers cannot call it.** These endpoints reject any request that carries an `Origin` header or a `Cookie`. So an XSS on the web app cannot get a body-delivered refresh token, and the browser endpoints never return one.
+3. **Secure storage on the device:**
+   - iOS: Keychain with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, excluded from backups.
+   - Android: a store backed by the Android Keystore (hardware-backed where available).
+   - Never in plain preferences, files, WebView storage, logs or crash reports.
+   - The access token is kept in memory.
+4. **The same server rules as browsers:**
+   - rotation on every refresh;
+   - reuse detection that revokes the session;
+   - the same absolute session cap: `MIN(now + refresh_ttl, absolute_expires_at)`;
+   - the same Postgres throttles.
+
+   Sessions record a `client_type` (browser or native), so they can be audited and revoked separately.
+5. **Hardening options when the feature is built:**
+   - sender-constrained tokens (DPoP, RFC 9449) to bind refresh tokens to a device key;
+   - system-browser login with PKCE (RFC 8252) if SSO or OIDC is introduced;
+   - certificate pinning only with a rotation plan;
+   - app-attestation signals as a throttle input, never as authentication.
+
+Native support would need its own threat-model update, security tests and explicit approval before it is enabled.

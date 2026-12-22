@@ -40,6 +40,9 @@ def test_hsts_enabled_when_production_like(app_factory: Callable[..., FastAPI]) 
         db_password="pw",
         qdrant_api_key="k",
         qdrant_allow_insecure_transport=True,
+        cors_allowed_origins=["https://app.example.com"],
+        jwt_signing_keys='{"k1": "' + "a" * 43 + '"}',
+        identifier_hash_key="i" * 40,
     )
     # Lifespan is not started (would try to load the CA file); liveness needs no deps.
     r = TestClient(app).get("/api/v1/health")

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import json
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +20,8 @@ SECURE_PROD: dict[str, Any] = {
     "db_password": "a-strong-password",
     "qdrant_url": "https://qdrant.internal:6333",
     "qdrant_api_key": "qdrant-key-value",
+    "jwt_signing_keys": json.dumps({"k1": base64.urlsafe_b64encode(b"k" * 32).decode()}),
+    "identifier_hash_key": "i" * 40,
 }
 
 
@@ -39,6 +43,12 @@ def test_secure_prod_config_is_accepted() -> None:
         ({"qdrant_api_key": None}, "qdrant_api_key"),
         ({"qdrant_url": "http://qdrant:6333"}, "qdrant_url"),
         ({"log_level": "DEBUG"}, "log_level"),
+        ({"db_user": "patramiq_migrator"}, "db_user"),
+        ({"cors_allowed_origins": []}, "cors_allowed_origins"),
+        ({"cors_allowed_origins": ["http://app.example.com"]}, "https"),
+        ({"jwt_signing_keys": None}, "jwt_signing_keys"),
+        ({"identifier_hash_key": None}, "identifier_hash_key"),
+        ({"refresh_cookie_secure": False}, "refresh_cookie_secure"),
     ],
 )
 def test_prod_rejects_insecure_settings(override: dict[str, Any], expected_fragment: str) -> None:
@@ -81,3 +91,49 @@ def test_database_url_escapes_special_characters() -> None:
 
 def test_dev_defaults_do_not_require_secrets() -> None:
     assert Settings(env="dev").env == "dev"
+
+
+def _keys(**kids: bytes) -> str:
+    return json.dumps({k: base64.urlsafe_b64encode(v).decode() for k, v in kids.items()})
+
+
+@pytest.mark.parametrize(
+    ("override", "fragment"),
+    [
+        ({"jwt_signing_keys": "not-json"}, "JSON object"),
+        ({"jwt_signing_keys": "[]"}, "non-empty JSON object"),
+        ({"jwt_signing_keys": _keys(k1=b"short")}, "at least 32 bytes"),
+        ({"jwt_signing_keys": _keys(**{"bad kid!": b"k" * 32})}, "invalid kid"),
+        ({"jwt_signing_keys": _keys(a=b"a" * 32, b=b"b" * 32)}, "jwt_active_kid"),
+        ({"jwt_signing_keys": _keys(a=b"a" * 32), "jwt_active_kid": "zz"}, "jwt_active_kid"),
+        ({"identifier_hash_key": "too-short"}, "identifier_hash_key"),
+        ({"refresh_token_ttl_s": 7200, "session_absolute_ttl_s": 3600}, "session_absolute"),
+    ],
+)
+def test_invalid_crypto_material_rejected_in_any_env(
+    override: dict[str, Any], fragment: str
+) -> None:
+    with pytest.raises(ValidationError) as exc:
+        Settings(env="test", **override)
+    assert fragment in str(exc.value)
+
+
+def test_keyring_rotation_signs_with_active_kid() -> None:
+    s = Settings(
+        env="test", jwt_signing_keys=_keys(old=b"o" * 32, new=b"n" * 32), jwt_active_kid="new"
+    )
+    assert s.jwt_signing_kid == "new"
+    assert set(s.jwt_keyring) == {"old", "new"}
+
+
+def test_dev_generates_ephemeral_keys_but_prod_never_does() -> None:
+    dev = Settings(env="dev")
+    assert dev.jwt_signing_kid == "ephemeral" and len(dev.identifier_key) == 32
+    with pytest.raises(ValidationError):
+        Settings(**{**SECURE_PROD, "jwt_signing_keys": None})
+
+
+def test_key_material_not_in_repr() -> None:
+    s = Settings(**SECURE_PROD)
+    assert "iiii" not in repr(s)
+    assert base64.urlsafe_b64encode(b"k" * 32).decode() not in repr(s)

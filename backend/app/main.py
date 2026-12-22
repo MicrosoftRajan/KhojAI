@@ -19,8 +19,11 @@ from app.core.middleware import (
     RequestContextMiddleware,
     SecurityHeadersMiddleware,
 )
+from app.core.security import CSRF_HEADER
 from app.db.session import create_engine, create_session_factory
+from app.services.auth.service import AuthService
 from app.services.vectorstore.qdrant_provider import create_qdrant_client
+from app.services.workspaces.service import WorkspaceService
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +60,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url=f"{settings.api_prefix}/openapi.json" if docs_enabled else None,
     )
     app.state.settings = settings
+    app.state.auth_service = AuthService(settings)
+    app.state.workspace_service = WorkspaceService(settings)
 
     register_exception_handlers(app)
     app.include_router(api_router, prefix=settings.api_prefix)
@@ -66,9 +71,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.add_middleware(
             CORSMiddleware,
             allow_origins=settings.cors_allowed_origins,
-            allow_credentials=True,  # needed for the refresh-token cookie (Phase 2)
+            allow_credentials=True,  # refresh-token cookie
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-            allow_headers=["Authorization", "Content-Type", "X-CSRF-Token"],
+            allow_headers=["Authorization", "Content-Type", CSRF_HEADER],
             max_age=600,
         )
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.trusted_hosts)

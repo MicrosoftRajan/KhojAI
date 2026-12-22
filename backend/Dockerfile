@@ -23,6 +23,11 @@ RUN groupadd --system --gid 10001 patramiq \
 COPY --from=build /opt/venv /opt/venv
 WORKDIR /srv
 COPY --chown=root:root app ./app
+# Migrations ship in the image but run only via the one-shot `migrate` service, which alone
+# receives the migrator credential.
+COPY --chown=root:root alembic.ini ./alembic.ini
+COPY --chown=root:root migrations ./migrations
+COPY --chown=root:root scripts/purge_auth_events.py ./scripts/purge_auth_events.py
 
 USER 10001:10001
 EXPOSE 8000
@@ -30,8 +35,10 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
   CMD ["python", "-c", "import urllib.request,sys; r=urllib.request.Request('http://127.0.0.1:8000/api/v1/health', headers={'Host':'localhost'}); sys.exit(0 if urllib.request.urlopen(r, timeout=2).status==200 else 1)"]
 
-# Proxy headers are not trusted by default; configure --forwarded-allow-ips behind a known proxy.
+# X-Forwarded-* is ignored (client IP = TCP peer) so spoofed headers cannot poison IP rate
+# limits. Behind a trusted reverse proxy, replace --no-proxy-headers with
+# --proxy-headers --forwarded-allow-ips=<proxy address>.
 CMD ["uvicorn", "app.main:get_app", "--factory", \
-     "--host", "0.0.0.0", "--port", "8000", \
+     "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", \
      "--no-server-header", "--timeout-keep-alive", "5", \
      "--limit-concurrency", "200", "--timeout-graceful-shutdown", "20"]

@@ -28,6 +28,9 @@ def get_qdrant(request: Request) -> AsyncQdrantClient:
 
 
 async def get_db_session(request: Request) -> AsyncIterator[AsyncSession]:
+    """Request-scoped session. Units of work open their own transactions through
+    ``app.db.tenancy.tenant_transaction`` (commit before the response is produced);
+    anything left uncommitted is rolled back when the session closes."""
     async with request.app.state.session_factory() as session:
         yield session
 

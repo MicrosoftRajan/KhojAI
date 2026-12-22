@@ -28,6 +28,7 @@ class AppError(Exception):
     def __init__(self, message: str | None = None) -> None:
         if message is not None:
             self.message = message
+        self.headers: dict[str, str] = {}
         super().__init__(self.message)
 
 
@@ -42,6 +43,10 @@ class AuthenticationError(AppError):
     status_code = 401
     code = "unauthenticated"
     message = "Authentication required."
+
+    def __init__(self, message: str | None = None) -> None:
+        super().__init__(message)
+        self.headers["WWW-Authenticate"] = "Bearer"
 
 
 class PermissionDeniedError(AppError):
@@ -60,6 +65,11 @@ class RateLimitedError(AppError):
     status_code = 429
     code = "rate_limited"
     message = "Too many requests. Please retry later."
+
+    def __init__(self, retry_after_s: int, message: str | None = None) -> None:
+        super().__init__(message)
+        self.retry_after_s = max(1, int(retry_after_s))
+        self.headers["Retry-After"] = str(self.retry_after_s)
 
 
 class ServiceUnavailableError(AppError):
@@ -87,7 +97,9 @@ def error_body(code: str, message: str) -> dict[str, dict[str, str | None]]:
 async def _app_error_handler(request: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, AppError):
         return await _unhandled_error_handler(request, exc)
-    return JSONResponse(error_body(exc.code, exc.message), status_code=exc.status_code)
+    return JSONResponse(
+        error_body(exc.code, exc.message), status_code=exc.status_code, headers=exc.headers
+    )
 
 
 async def _http_error_handler(request: Request, exc: Exception) -> JSONResponse:

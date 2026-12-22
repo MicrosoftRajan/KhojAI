@@ -1,6 +1,9 @@
-# Build context is backend/: send only app/ and requirements.txt
+# Build context is backend/: send only app/, migrations, and requirements.txt
 *
 !app/
+!migrations/
+!alembic.ini
+!scripts/purge_auth_events.py
 !requirements.txt
 **/__pycache__/
 **/*.py[cod]
