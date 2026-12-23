@@ -41,6 +41,7 @@ The API is bound to `127.0.0.1:8000`. Postgres and Qdrant publish no host ports 
 docker compose -f infrastructure/docker-compose.yml run --rm migrate
 
 # integration suite: needs the test overlay (publishes Postgres on 127.0.0.1:55432)
+# (while it is up, add the same overlay to `run --rm migrate`, or Postgres loses that port)
 docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.test.yml up -d --build --wait
 bash backend/scripts/run_integration_tests.sh
 
