@@ -3,14 +3,17 @@ other integration modules; it leaves the database at head."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from sqlalchemy import text
 
-from tests.integration.conftest import _require_config
+from app.db.migration_settings import MigrationSettings
+from tests.integration.conftest import TABLES, _db_kwargs, _require_config
 
 pytestmark = pytest.mark.integration
 
@@ -36,13 +39,43 @@ def _alembic(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _admin(*statements: str) -> None:
+    async def run() -> None:
+        engine = MigrationSettings(**_db_kwargs()).create_engine()
+        async with engine.begin() as conn:
+            for statement in statements:
+                await conn.execute(text(statement))
+        await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_downgrade_refuses_to_destroy_extracted_content() -> None:
+    _require_config()
+    _admin(
+        f"TRUNCATE {TABLES} CASCADE",
+        "INSERT INTO users (id, email_normalized, password_hash) "
+        "VALUES (md5('z')::uuid, 'z@z.z', 'x')",
+        "INSERT INTO workspaces (id, name, created_by) "
+        "VALUES (md5('z')::uuid, 'z', md5('z')::uuid)",
+        "INSERT INTO documents (id, workspace_id, uploaded_by, display_name, storage_key, "
+        "mime_type, size_bytes, sha256, page_count, status) "
+        "VALUES (md5('z')::uuid, md5('z')::uuid, md5('z')::uuid, 'z', 'z', "
+        "'application/pdf', 1, sha256('z'), 1, 'completed')",
+    )
+    result = _alembic("downgrade", "0004")
+    assert result.returncode != 0 and "refusing to downgrade" in result.stderr
+    assert "0005 (head)" in _alembic("current").stdout
+
+
 def test_downgrade_and_upgrade_round_trip() -> None:
     _require_config()
+    _admin(f"TRUNCATE {TABLES} CASCADE")
     for step in (("downgrade", "base"), ("upgrade", "head")):
         result = _alembic(*step)
         assert result.returncode == 0, result.stderr[-2000:]
     current = _alembic("current")
-    assert "0004 (head)" in current.stdout
+    assert "0005 (head)" in current.stdout
 
 
 def test_models_match_migrations() -> None:

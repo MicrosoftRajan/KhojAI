@@ -32,3 +32,14 @@ async def tenant_transaction(
     async with session.begin():
         await set_tenant_user(session, user_id)
         yield session
+
+
+@asynccontextmanager
+async def lease_transaction(session: AsyncSession, token: str) -> AsyncIterator[AsyncSession]:
+    """Worker counterpart: RLS exposes only the job whose live lease ``token`` holds. No user
+    context is set, and the token is scoped to this transaction."""
+    if session.in_transaction():
+        await session.rollback()
+    async with session.begin():
+        await session.execute(select(func.set_config("app.lease_token", token, True)))
+        yield session

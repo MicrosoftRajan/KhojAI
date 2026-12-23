@@ -49,6 +49,9 @@ DOCUMENT_EVENT_KINDS = (
     "delete",
     "delete_storage_failed",
     "purged",
+    "process_requested",
+    "process_throttled",
+    "process_cancelled",
 )
 
 
@@ -71,6 +74,8 @@ class Document(Base):
             name="deleted_consistency",
         ),
         UniqueConstraint("storage_key", name="uq_documents_storage_key"),
+        # Referenced by processing_jobs so a job can never name another workspace.
+        UniqueConstraint("id", "workspace_id", name="uq_documents_id_workspace_id"),
         # One live copy of identical bytes per workspace (also closes the concurrent
         # duplicate-upload race at the database).
         Index(
