@@ -4,6 +4,7 @@
 !migrations/
 !alembic.ini
 !scripts/purge_auth_events.py
+!scripts/reconcile_storage.py
 !requirements.txt
 **/__pycache__/
 **/*.py[cod]

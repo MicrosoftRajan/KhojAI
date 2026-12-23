@@ -77,6 +77,22 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: backend
+          target: pdf-probe
+          load: true
+          push: false
+          tags: patramiq-pdf-probe:ci
+      - name: Probe image runs as its own non-root user
+        run: test "$(docker run --rm --entrypoint id patramiq-pdf-probe:ci -u)" = "10002"
+      - name: Probe container scan (block on High/Critical)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: patramiq-pdf-probe:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
 
   integration:
     runs-on: ubuntu-24.04
@@ -96,6 +112,8 @@ jobs:
         run: docker compose -f infrastructure/docker-compose.yml run --rm migrate
       - name: Integration tests (fresh test DB, migrations, RLS/authz/auth flows)
         run: uv --directory backend sync --locked && bash backend/scripts/run_integration_tests.sh
+      - name: PDF probe isolation (attacks against the real containers, own compose project)
+        run: bash backend/scripts/run_sandbox_tests.sh
       - name: Logs on failure
         if: failure()
         run: docker compose -f infrastructure/docker-compose.yml logs --no-color

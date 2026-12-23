@@ -10,8 +10,27 @@ RUN python -m venv /opt/venv
 COPY requirements.txt /tmp/requirements.txt
 # --require-hashes: any tampered or unpinned artefact fails the build.
 RUN /opt/venv/bin/pip install --require-hashes --only-binary=:all: -r /tmp/requirements.txt
+# The one dependency the PDF probe image gets, taken from the hash-verified venv.
+RUN mkdir /opt/probe-site \
+ && cp -r /opt/venv/lib/python3.12/site-packages/pypdfium2* /opt/probe-site/
 
-# ---------- runtime stage ----------
+# ---------- isolated PDF probe (build with --target pdf-probe) ----------
+# Only Python, pypdfium2 (from the hash-verified venv) and two scripts: no application code,
+# no other dependency. Must run with no network, secrets or storage: see docker-compose.yml.
+FROM ${PYTHON_IMAGE} AS pdf-probe
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+RUN pip uninstall --yes --root-user-action=ignore pip \
+ && groupadd --system --gid 10002 pdfprobe \
+ && useradd --system --uid 10002 --gid pdfprobe --no-create-home --shell /usr/sbin/nologin pdfprobe
+COPY --from=build /opt/probe-site/ /usr/local/lib/python3.12/site-packages/
+COPY --chown=root:root app/services/documents/pdf_probe.py \
+     app/services/documents/pdf_probe_server.py /opt/probe/
+USER 10002:10002
+HEALTHCHECK --interval=15s --timeout=5s --start-period=5s --retries=3 \
+  CMD ["python", "-I", "/opt/probe/pdf_probe_server.py", "--healthcheck"]
+ENTRYPOINT ["python", "-I", "/opt/probe/pdf_probe_server.py"]
+
+# ---------- runtime stage (default target: keep last) ----------
 FROM ${PYTHON_IMAGE} AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -21,6 +40,11 @@ RUN groupadd --system --gid 10001 patramiq \
  && useradd --system --uid 10001 --gid patramiq --no-create-home --shell /usr/sbin/nologin patramiq
 
 COPY --from=build /opt/venv /opt/venv
+# Document storage root (mount a dedicated volume here). Owned by the service user, 0700;
+# a fresh named volume inherits this ownership and mode.
+RUN mkdir -p /var/lib/patramiq/storage \
+ && chown 10001:10001 /var/lib/patramiq/storage \
+ && chmod 0700 /var/lib/patramiq/storage
 WORKDIR /srv
 COPY --chown=root:root app ./app
 # Migrations ship in the image but run only via the one-shot `migrate` service, which alone
@@ -28,6 +52,7 @@ COPY --chown=root:root app ./app
 COPY --chown=root:root alembic.ini ./alembic.ini
 COPY --chown=root:root migrations ./migrations
 COPY --chown=root:root scripts/purge_auth_events.py ./scripts/purge_auth_events.py
+COPY --chown=root:root scripts/reconcile_storage.py ./scripts/reconcile_storage.py
 
 USER 10001:10001
 EXPOSE 8000

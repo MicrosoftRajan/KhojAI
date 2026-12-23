@@ -155,6 +155,7 @@ async def test_security_definer_functions_are_hardened(migrator_engine: AsyncEng
         "app_member_workspace_ids()",
         "app_owner_workspace_ids()",
         "app_can_bootstrap_owner(uuid,uuid,text)",
+        "app_editor_workspace_ids()",
     }, "unexpected SECURITY DEFINER function set: review and harden any new one"
     for r in rows:
         assert r["owner"] == "patramiq_migrator", r
@@ -204,5 +205,142 @@ async def test_app_role_cannot_create_objects_in_public(
     app_engine: AsyncEngine, two_tenants: object, sql: str
 ) -> None:
     with pytest.raises(DBAPIError, match="permission denied for schema public"):
+        async with app_engine.begin() as conn:
+            await conn.execute(text(sql))
+
+
+# ---------------------------------------------------------------- documents (Phase 3) -
+
+_DOC_INSERT = text(
+    "INSERT INTO documents (id, workspace_id, uploaded_by, display_name, storage_key, "
+    "mime_type, size_bytes, sha256, status) VALUES (:id, :ws, :by, 'x.pdf', :key, "
+    "'application/pdf', 10, :sha, 'uploaded')"
+)
+
+
+def _doc_params(ws: str, by: str) -> dict[str, object]:
+    import hashlib
+    import secrets
+
+    return {
+        "id": str(uuid.uuid4()),
+        "ws": ws,
+        "by": by,
+        "key": f"{ws}/{secrets.token_urlsafe(24)}.pdf",
+        "sha": hashlib.sha256(secrets.token_bytes(8)).digest(),
+    }
+
+
+async def test_documents_rls_isolates_tenants(
+    app_engine: AsyncEngine,
+    migrator_engine: AsyncEngine,
+    two_tenants: tuple[dict[str, str], dict[str, str]],
+) -> None:
+    a, b = two_tenants
+    async with migrator_engine.begin() as conn:  # owner bypasses RLS: seed A's document
+        await conn.execute(_DOC_INSERT, _doc_params(a["ws"], a["user"]))
+    for user in (None, b["user"]):
+        async with app_engine.begin() as conn:
+            await _as_user(conn, user)
+            assert (await conn.execute(text("SELECT count(*) FROM documents"))).scalar_one() == 0
+            updated = await conn.execute(text("UPDATE documents SET status = 'failed'"))
+            assert updated.rowcount == 0
+    async with app_engine.begin() as conn:
+        await _as_user(conn, a["user"])
+        assert (await conn.execute(text("SELECT count(*) FROM documents"))).scalar_one() == 1
+
+
+async def test_documents_app_role_updates_only_lifecycle_columns(
+    app_engine: AsyncEngine,
+    migrator_engine: AsyncEngine,
+    two_tenants: tuple[dict[str, str], dict[str, str]],
+) -> None:
+    a, _ = two_tenants
+    async with migrator_engine.begin() as conn:
+        await conn.execute(_DOC_INSERT, _doc_params(a["ws"], a["user"]))
+    async with app_engine.begin() as conn:
+        columns = (
+            await conn.execute(
+                text(
+                    "SELECT attname, "
+                    "has_column_privilege(current_user, attrelid, attnum, 'UPDATE') "
+                    "FROM pg_attribute WHERE attrelid = 'public.documents'::regclass "
+                    "AND attnum > 0 AND NOT attisdropped"
+                )
+            )
+        ).all()
+    updatable = {name for name, allowed in columns if allowed}
+    assert updatable == {"status", "deleted_at", "updated_at"}
+    # Even the workspace owner cannot rewrite identity or storage columns.
+    for name in sorted({name for name, _ in columns} - updatable):
+        with pytest.raises(DBAPIError, match="permission denied"):
+            async with app_engine.begin() as conn:
+                await _as_user(conn, a["user"])
+                await conn.execute(text(f"UPDATE documents SET {name} = {name}"))  # noqa: S608
+    async with app_engine.begin() as conn:
+        await _as_user(conn, a["user"])
+        updated = await conn.execute(text("UPDATE documents SET status = 'failed'"))
+        assert updated.rowcount == 1
+
+
+async def test_documents_insert_into_foreign_workspace_denied(
+    app_engine: AsyncEngine, two_tenants: tuple[dict[str, str], dict[str, str]]
+) -> None:
+    a, b = two_tenants
+    with pytest.raises(DBAPIError, match="row-level security"):
+        async with app_engine.begin() as conn:
+            await _as_user(conn, b["user"])
+            await conn.execute(_DOC_INSERT, _doc_params(a["ws"], b["user"]))
+
+
+async def test_documents_uploader_cannot_be_spoofed(
+    app_engine: AsyncEngine, two_tenants: tuple[dict[str, str], dict[str, str]]
+) -> None:
+    a, b = two_tenants
+    with pytest.raises(DBAPIError, match="row-level security"):
+        async with app_engine.begin() as conn:
+            await _as_user(conn, a["user"])
+            await conn.execute(_DOC_INSERT, _doc_params(a["ws"], b["user"]))
+
+
+async def test_documents_viewer_can_read_but_not_write_at_db(
+    app_engine: AsyncEngine,
+    migrator_engine: AsyncEngine,
+    two_tenants: tuple[dict[str, str], dict[str, str]],
+) -> None:
+    a, b = two_tenants
+    async with migrator_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO workspace_members (workspace_id, user_id, role) "
+                "VALUES (:ws, :u, 'viewer')"
+            ),
+            {"ws": a["ws"], "u": b["user"]},
+        )
+        await conn.execute(_DOC_INSERT, _doc_params(a["ws"], a["user"]))
+    async with app_engine.begin() as conn:
+        await _as_user(conn, b["user"])
+        assert (await conn.execute(text("SELECT count(*) FROM documents"))).scalar_one() == 1
+        updated = await conn.execute(text("UPDATE documents SET status = 'failed'"))
+        assert updated.rowcount == 0  # UPDATE policy is editor-only
+    with pytest.raises(DBAPIError, match="row-level security"):
+        async with app_engine.begin() as conn:
+            await _as_user(conn, b["user"])
+            await conn.execute(_DOC_INSERT, _doc_params(a["ws"], b["user"]))
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DELETE FROM documents",
+        "DELETE FROM document_events",
+        "UPDATE document_events SET reason = 'tampered'",
+        "TRUNCATE documents",
+    ],
+)
+async def test_app_role_cannot_hard_delete_documents_or_tamper_audit(
+    app_engine: AsyncEngine, two_tenants: object, sql: str
+) -> None:
+    with pytest.raises(DBAPIError, match="permission denied"):
         async with app_engine.begin() as conn:
             await conn.execute(text(sql))

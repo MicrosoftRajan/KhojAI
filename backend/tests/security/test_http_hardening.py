@@ -34,6 +34,7 @@ def test_hsts_enabled_when_production_like(app_factory: Callable[..., FastAPI]) 
 
     app = app_factory(
         env="staging",
+        pdf_probe_mode="isolated",
         trusted_hosts=["testserver"],
         db_ssl_mode="verify-full",
         db_ssl_root_cert=Path("/nonexistent/ca.crt"),

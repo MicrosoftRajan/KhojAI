@@ -42,7 +42,7 @@ def test_downgrade_and_upgrade_round_trip() -> None:
         result = _alembic(*step)
         assert result.returncode == 0, result.stderr[-2000:]
     current = _alembic("current")
-    assert "0002 (head)" in current.stdout
+    assert "0004 (head)" in current.stdout
 
 
 def test_models_match_migrations() -> None:

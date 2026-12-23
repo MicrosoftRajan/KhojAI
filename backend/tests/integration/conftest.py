@@ -26,7 +26,10 @@ from app.main import create_app
 ORIGIN = "https://app.patramiq.test"
 CSRF = {"Origin": ORIGIN, "X-PatramIQ-CSRF": "1"}
 PASSWORD = "violet tangerine orbit 42"
-TABLES = "auth_events, refresh_tokens, auth_sessions, workspace_members, workspaces, users"
+TABLES = (
+    "document_events, documents, auth_events, refresh_tokens, auth_sessions, "
+    "workspace_members, workspaces, users"
+)
 
 
 def _env(name: str) -> str | None:
@@ -77,6 +80,8 @@ def make_it_settings(**overrides: Any) -> Settings:
         "register_ip_max": 1000,
         "login_ip_max_attempts": 1000,
         "refresh_ip_per_minute": 1000,
+        # Host tests have no probe container; the real one is covered by tests/sandbox.
+        "pdf_probe_mode": "subprocess",
     }
     base.update(overrides)
     return Settings(**base)
@@ -155,10 +160,19 @@ ApiFactory = Callable[..., Awaitable[Api]]
 
 
 @pytest.fixture
-async def api_factory(migrator_engine: AsyncEngine) -> AsyncIterator[ApiFactory]:
+def storage_root(tmp_path: Path) -> Path:
+    """Private storage root for this test (shared by every app instance in the test)."""
+    return tmp_path / "store"
+
+
+@pytest.fixture
+async def api_factory(
+    migrator_engine: AsyncEngine, storage_root: Path
+) -> AsyncIterator[ApiFactory]:
     stack: list[tuple[Api, Any]] = []
 
     async def _make(**overrides: Any) -> Api:
+        overrides.setdefault("storage_local_root", storage_root)
         app = create_app(make_it_settings(**overrides))
         lifespan = app.router.lifespan_context(app)
         await lifespan.__aenter__()

@@ -74,6 +74,8 @@ services:
       PATRAMIQ_QDRANT_ALLOW_INSECURE_TRANSPORT: "true"
       # Exact origins allowed to call cookie-authenticated auth endpoints (CSRF + CORS).
       PATRAMIQ_CORS_ALLOWED_ORIGINS: '["http://localhost:3000"]'
+      # Document storage: dedicated volume, never served; 0700, owned by uid 10001.
+      PATRAMIQ_STORAGE_LOCAL_ROOT: /var/lib/patramiq/storage
     secrets:
       - patramiq_db_password
       - patramiq_qdrant_api_key
@@ -81,6 +83,8 @@ services:
       - patramiq_identifier_hash_key
     volumes:
       - ./docker/certs/ca.crt:/etc/patramiq/ca.crt:ro
+      - doc_storage:/var/lib/patramiq/storage
+      - pdf_probe_socket:/run/patramiq-probe:ro
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -88,11 +92,36 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_started
+      pdf-probe:
+        condition: service_healthy
     networks: [data, edge]
     deploy:
       resources:
         limits:
           memory: 512m
+
+  # Parses untrusted PDFs. No network, secrets, document storage or capabilities; the API
+  # passes one open read-only descriptor per request over the Unix socket. Do not add mounts,
+  # networks, secrets or environment credentials here: tests/sandbox fails if you do.
+  pdf-probe:
+    <<: *hardening
+    build:
+      context: ../backend
+      target: pdf-probe
+    image: patramiq-pdf-probe:dev
+    user: "10002:10002"
+    read_only: true
+    cap_drop: [ALL]
+    network_mode: none
+    ipc: private
+    volumes:
+      - pdf_probe_socket:/run/patramiq-probe
+    deploy:
+      resources:
+        limits:
+          memory: 640m # 2 probes x 256 MiB + supervisor
+          cpus: "2"
+          pids: 32
 
   # One-shot schema migration (owner role). Never started by `up`:
   #   docker compose -f infrastructure/docker-compose.yml run --rm migrate
@@ -122,6 +151,35 @@ services:
         condition: service_healthy
     networks: [data]
 
+  # Storage/DB reconciliation and retention (migrator role + storage volume):
+  #   docker compose -f infrastructure/docker-compose.yml run --rm reconcile          # dry run
+  #   docker compose -f infrastructure/docker-compose.yml run --rm reconcile --apply
+  reconcile:
+    image: patramiq-api:dev
+    profiles: ["tools"]
+    user: "10001:10001"
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    entrypoint: ["python", "scripts/reconcile_storage.py"]
+    environment:
+      PATRAMIQ_DB_HOST: postgres
+      PATRAMIQ_DB_NAME: patramiq
+      PATRAMIQ_DB_SSL_MODE: verify-full
+      PATRAMIQ_DB_SSL_ROOT_CERT: /etc/patramiq/ca.crt
+      PATRAMIQ_STORAGE_LOCAL_ROOT: /var/lib/patramiq/storage
+    secrets:
+      - source: pg_migrator_password
+        target: patramiq_migrator_db_password
+    volumes:
+      - ./docker/certs/ca.crt:/etc/patramiq/ca.crt:ro
+      - doc_storage:/var/lib/patramiq/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [data]
+
 secrets:
   pg_superuser_password:
     file: ./secrets/pg_superuser_password
@@ -144,3 +202,12 @@ networks:
 volumes:
   pg_data: {}
   qdrant_data: {}
+  doc_storage: {}
+  # In-memory; holds only the probe's Unix socket. Writable by the probe uid, reachable by
+  # the API's group (setgid), closed to everyone else.
+  pdf_probe_socket:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=64k,mode=2750,uid=10002,gid=10001"

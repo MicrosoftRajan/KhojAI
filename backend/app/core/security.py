@@ -14,12 +14,14 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import Depends, Path, Request
+from fastapi import Depends, Path, Query, Request
 
-from app.core.exceptions import AuthenticationError, PermissionDeniedError
+from app.core.client_ip import client_ip, hmac_identifier, throttle_key
+from app.core.exceptions import AuthenticationError, NotFoundError, PermissionDeniedError
 from app.db.models import WorkspaceRole
 from app.dependencies import DbSessionDep, SettingsDep
 from app.services.auth.service import AuthService, Principal
+from app.services.documents.service import DocumentService
 from app.services.workspaces.service import WorkspaceContext, WorkspaceService
 
 CSRF_HEADER = "X-PatramIQ-CSRF"
@@ -77,6 +79,67 @@ def workspace_role(min_role: WorkspaceRole) -> Callable[..., Awaitable[Workspace
 
 ViewerCtx = Annotated[WorkspaceContext, Depends(workspace_role(WorkspaceRole.VIEWER))]
 OwnerCtx = Annotated[WorkspaceContext, Depends(workspace_role(WorkspaceRole.OWNER))]
+
+
+def get_document_service(request: Request) -> DocumentService:
+    service: DocumentService = request.app.state.document_service
+    return service
+
+
+DocumentServiceDep = Annotated[DocumentService, Depends(get_document_service)]
+
+
+def request_ip_hmac(request: Request, settings: SettingsDep) -> bytes:
+    """Pseudonymised client IP for audit rows (never the raw address)."""
+    return hmac_identifier(settings.identifier_key, "ip", throttle_key(client_ip(request)))
+
+
+IpHmacDep = Annotated[bytes, Depends(request_ip_hmac)]
+
+
+def document_workspace_role(
+    min_role: WorkspaceRole,
+) -> Callable[..., Awaitable[WorkspaceContext]]:
+    """Like ``workspace_role`` but for ``?workspace_id=`` on document routes, and every
+    authorization failure is audited (``access_denied``)."""
+
+    async def _dependency(
+        principal: CurrentPrincipal,
+        session: DbSessionDep,
+        service: WorkspaceServiceDep,
+        documents: DocumentServiceDep,
+        ip_hmac: IpHmacDep,
+        workspace_id: Annotated[uuid.UUID, Query()],
+    ) -> WorkspaceContext:
+        try:
+            ctx = await service.resolve(session, principal.user_id, workspace_id)
+        except NotFoundError:
+            await documents.record(
+                session,
+                "access_denied",
+                user_id=principal.user_id,
+                workspace_id=workspace_id,
+                ip_hmac=ip_hmac,
+                reason="not_member",
+            )
+            raise
+        if not ctx.role.at_least(min_role):
+            await documents.record(
+                session,
+                "access_denied",
+                user_id=principal.user_id,
+                workspace_id=workspace_id,
+                ip_hmac=ip_hmac,
+                reason="insufficient_role",
+            )
+            raise PermissionDeniedError
+        return ctx
+
+    return _dependency
+
+
+DocViewerCtx = Annotated[WorkspaceContext, Depends(document_workspace_role(WorkspaceRole.VIEWER))]
+DocEditorCtx = Annotated[WorkspaceContext, Depends(document_workspace_role(WorkspaceRole.EDITOR))]
 
 
 def require_csrf(request: Request, settings: SettingsDep) -> None:

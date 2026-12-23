@@ -120,6 +120,29 @@ class Settings(BaseSettings):
     member_add_max_per_hour: int = Field(default=30, ge=1)
     refresh_ip_per_minute: int = Field(default=30, ge=1)
 
+    # --- Documents & storage (Phase 3) ---
+    storage_backend: Literal["local"] = "local"
+    # Dedicated volume, outside any served directory; must be absolute.
+    storage_local_root: Path = Path("/var/lib/patramiq/storage")
+    max_upload_bytes: int = Field(default=50 * 1024 * 1024, ge=1024, le=1024**3)
+    max_pdf_pages: int = Field(default=500, ge=1, le=10_000)
+    upload_max_per_hour: int = Field(default=30, ge=1)
+    upload_concurrency: int = Field(default=4, ge=1, le=64)
+    upload_idle_timeout_s: float = Field(default=30.0, gt=0, le=300)
+    upload_total_timeout_s: float = Field(default=300.0, gt=0, le=3600)
+    # "isolated": separate container without network, secrets or storage (required in
+    # staging/prod). "subprocess": local development and tests only; NOT an isolation boundary.
+    pdf_probe_mode: Literal["isolated", "subprocess"] = "isolated"
+    pdf_probe_socket: Path = Path("/run/patramiq-probe/probe.sock")
+    # Must exceed the service's own queue wait + per-PDF timeout (10 + 20 s by default).
+    pdf_probe_service_timeout_s: float = Field(default=45.0, gt=0, le=300)
+    pdf_probe_queue_timeout_s: float = Field(default=30.0, gt=0, le=300)
+    pdf_probe_concurrency: int = Field(default=2, ge=1, le=16)
+    # The next three apply to "subprocess" mode; the isolated service fixes its own limits.
+    pdf_probe_timeout_s: float = Field(default=20.0, gt=0, le=120)
+    pdf_probe_memory_mb: int = Field(default=256, ge=128, le=4096)
+    pdf_probe_cpu_s: int = Field(default=10, ge=1, le=120)
+
     _jwt_keyring: dict[str, bytes] = PrivateAttr(default_factory=dict)
     _active_kid: str = PrivateAttr(default="")
     _identifier_key: bytes = PrivateAttr(default=b"")
@@ -231,6 +254,10 @@ class Settings(BaseSettings):
             problems.append("identifier_hash_key is required")
         if not self.refresh_cookie_secure:
             problems.append("refresh_cookie_secure must be true")
+        if self.pdf_probe_mode != "isolated":
+            problems.append("pdf_probe_mode must be isolated")
+        if not self.storage_local_root.is_absolute():
+            problems.append("storage_local_root must be an absolute path")
 
         if problems:
             # Field names only; never echo values.

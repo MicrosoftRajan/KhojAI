@@ -25,7 +25,9 @@ dist/
 build/
 
 # --- Runtime data ---
-storage/
+# Anchored: must not match source packages such as backend/app/services/storage/
+/storage/
+/backend/storage/
 data/
 *.log
 benchmarks/results/

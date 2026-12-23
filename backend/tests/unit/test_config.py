@@ -49,6 +49,7 @@ def test_secure_prod_config_is_accepted() -> None:
         ({"jwt_signing_keys": None}, "jwt_signing_keys"),
         ({"identifier_hash_key": None}, "identifier_hash_key"),
         ({"refresh_cookie_secure": False}, "refresh_cookie_secure"),
+        ({"pdf_probe_mode": "subprocess"}, "pdf_probe_mode"),
     ],
 )
 def test_prod_rejects_insecure_settings(override: dict[str, Any], expected_fragment: str) -> None:

@@ -29,6 +29,8 @@ class AppError(Exception):
         if message is not None:
             self.message = message
         self.headers: dict[str, str] = {}
+        # Extra client-safe fields merged into the error object (ids only, never input).
+        self.extra: dict[str, str] = {}
         super().__init__(self.message)
 
 
@@ -72,6 +74,24 @@ class RateLimitedError(AppError):
         self.headers["Retry-After"] = str(self.retry_after_s)
 
 
+class PayloadTooLargeError(AppError):
+    status_code = 413
+    code = "payload_too_large"
+    message = "Request body too large."
+
+
+class UnsupportedMediaTypeError(AppError):
+    status_code = 415
+    code = "unsupported_media_type"
+    message = "Unsupported media type."
+
+
+class RequestTimeoutError(AppError):
+    status_code = 408
+    code = "request_timeout"
+    message = "The request body was not received in time."
+
+
 class ServiceUnavailableError(AppError):
     status_code = 503
     code = "service_unavailable"
@@ -97,9 +117,10 @@ def error_body(code: str, message: str) -> dict[str, dict[str, str | None]]:
 async def _app_error_handler(request: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, AppError):
         return await _unhandled_error_handler(request, exc)
-    return JSONResponse(
-        error_body(exc.code, exc.message), status_code=exc.status_code, headers=exc.headers
-    )
+    body = error_body(exc.code, exc.message)
+    for key, value in exc.extra.items():
+        body["error"].setdefault(key, value)  # never overrides code/message/request_id
+    return JSONResponse(body, status_code=exc.status_code, headers=exc.headers)
 
 
 async def _http_error_handler(request: Request, exc: Exception) -> JSONResponse:
