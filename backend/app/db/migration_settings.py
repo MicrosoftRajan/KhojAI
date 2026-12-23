@@ -42,8 +42,11 @@ class MigrationSettings(BaseSettings):
     migrator_db_password: SecretStr = SecretStr("")
     # Runtime role that receives DML grants and is subject to RLS.
     app_db_role: str = "patramiq_app"
+    # Document processing roles (created by initdb/20-processing-roles.sh, not by Alembic).
+    worker_db_role: str = "patramiq_worker"
+    broker_db_role: str = "patramiq_broker"
 
-    @field_validator("app_db_role", "migrator_db_user")
+    @field_validator("app_db_role", "migrator_db_user", "worker_db_role", "broker_db_role")
     @classmethod
     def _valid_identifier(cls, v: str) -> str:
         # Interpolated into GRANT statements as an identifier: strict allowlist.

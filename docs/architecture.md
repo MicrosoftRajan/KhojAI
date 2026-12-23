@@ -386,3 +386,39 @@ Details are in `docs/document-lifecycle.md`, `docs/storage-security.md` and `doc
 - RLIMIT_AS is not enforced on macOS dev hosts.
 - The duplicate 409 reveals to workspace members that identical bytes already exist in their own workspace (intended).
 - Retention of `document_events` is not yet defined.
+
+### Phase 4, step 4.1 — Processing schema and database roles (2026-12-23)
+Migration `0005` only: tables, RLS, functions and roles. **There is no worker, broker, renderer, OCR call or endpoint yet**, so no document can enter processing through the API. Where this section differs from the earlier table sketch, this section applies.
+
+| Table | Holds |
+|---|---|
+| `processing_jobs` | One row per request: status, attempts (max 4), next run time, lease (token hash and expiry), safe error code. At most one active job per document (partial unique index) |
+| `processing_attempts` | One row per attempt: worker, provider, model and pipeline version, outcome |
+| `document_pages` | One row per job and page: status, image size, token usage |
+| `document_elements` | Ordered blocks of a page; tables as JSON. `bbox` and `confidence` stay NULL unless the provider supplies them |
+
+Composite foreign keys tie every row to its document's own workspace.
+
+**Roles** (no login until their services exist):
+
+| Role | Can do |
+|---|---|
+| `patramiq_app` | Read its workspaces' jobs and content (not lease data or worker names); queue a job as an editor; cancel through `app_cancel_processing` |
+| `patramiq_worker` | Claim, renew and finish jobs through functions; read and write pages and elements of the job whose live lease it holds. No access to `documents`, jobs, users or storage keys |
+| `patramiq_broker` | Call `broker_resolve_input`: live lease token → one storage key |
+
+**Lease rules:**
+- The worker sends its token as `app.lease_token`, per transaction. Only the SHA-256 is stored.
+- `worker_leased_job_id()` checks the lease and share-locks the job until commit, so a write that passed cannot race a takeover, cancellation or deletion. After losing the lease every write fails.
+- An expired lease can be claimed again. A crash on the last attempt fails the job.
+- Retries wait about 1, 5 and 30 minutes. An attempt cannot renew its lease beyond 2 hours.
+- A job completes only if every page has a result. Its content then replaces the previous extraction.
+
+**Deletion:** a trigger on `documents.deleted_at` cancels the job and deletes extracted content in the same transaction, whichever code path deletes the document.
+
+**Downgrade** refuses to run while any job or processed document exists.
+
+**Residual risks:**
+- A compromised worker can claim any queued job, so it can reach queued documents one lease at a time.
+- A rejected row can appear, with document text, in PostgreSQL's error log. This must be settled before real documents are processed.
+- `patramiq_worker` and `patramiq_broker` have no credentials or `pg_hba.conf` checks yet; those come with their services.

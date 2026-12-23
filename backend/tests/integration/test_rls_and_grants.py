@@ -141,7 +141,8 @@ SELECT p.oid::regprocedure::text AS sig,
        coalesce(array_to_string(p.proconfig, ','), '') AS config,
        EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
                WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public_exec,
-       has_function_privilege('patramiq_app', p.oid, 'EXECUTE') AS app_exec
+       ARRAY(SELECT r FROM unnest(ARRAY['patramiq_app', 'patramiq_worker', 'patramiq_broker']) r
+             WHERE has_function_privilege(r, p.oid, 'EXECUTE')) AS executors
 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
 WHERE n.nspname = 'public' AND p.prosecdef
 ORDER BY 1
@@ -151,17 +152,25 @@ ORDER BY 1
 async def test_security_definer_functions_are_hardened(migrator_engine: AsyncEngine) -> None:
     async with migrator_engine.connect() as conn:
         rows = (await conn.execute(text(_DEFINERS_SQL))).mappings().all()
-    assert {r["sig"] for r in rows} == {
-        "app_member_workspace_ids()",
-        "app_owner_workspace_ids()",
-        "app_can_bootstrap_owner(uuid,uuid,text)",
-        "app_editor_workspace_ids()",
+    app, worker, broker = ["patramiq_app"], ["patramiq_worker"], ["patramiq_broker"]
+    assert {r["sig"]: r["executors"] for r in rows} == {
+        "app_member_workspace_ids()": app,
+        "app_owner_workspace_ids()": app,
+        "app_can_bootstrap_owner(uuid,uuid,text)": app,
+        "app_editor_workspace_ids()": app,
+        "app_cancel_processing(uuid)": app,
+        "worker_leased_job_id()": worker,
+        "worker_claim_job(text,text,integer,text,text,text)": worker,
+        "worker_heartbeat(integer)": worker,
+        "worker_finish_job(text,text)": worker,
+        "broker_resolve_input(text)": broker,
+        "processing_close_active(uuid,text)": [],
+        "processing_on_document_deleted()": [],
     }, "unexpected SECURITY DEFINER function set: review and harden any new one"
     for r in rows:
         assert r["owner"] == "patramiq_migrator", r
         assert "search_path=pg_catalog, pg_temp" in r["config"], r
         assert r["public_exec"] is False, r
-        assert r["app_exec"] is True, r
 
 
 async def test_all_app_functions_deny_public_execute(migrator_engine: AsyncEngine) -> None:

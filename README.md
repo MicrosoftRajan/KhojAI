@@ -40,9 +40,14 @@ The API is bound to `127.0.0.1:8000`. Postgres and Qdrant publish no host ports 
 # apply migrations (only the one-shot `migrate` service gets the migrator credential)
 docker compose -f infrastructure/docker-compose.yml run --rm migrate
 
+# databases created before migration 0005 only: create the processing roles once, first
+docker compose -f infrastructure/docker-compose.yml exec -u postgres postgres \
+  sh /docker-entrypoint-initdb.d/20-processing-roles.sh
+
 # integration suite: needs the test overlay (publishes Postgres on 127.0.0.1:55432)
-# (while it is up, add the same overlay to `run --rm migrate`, or Postgres loses that port)
 docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.test.yml up -d --build --wait
+# to migrate while it is up, use the same two files, or Postgres loses that port:
+#   docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.test.yml run --rm migrate
 bash backend/scripts/run_integration_tests.sh
 
 # PDF probe isolation: attacks the real containers in its own compose project (needs internet)

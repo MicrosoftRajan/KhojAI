@@ -7,7 +7,7 @@ The database CHECK constraint allows the full lifecycle. **Phase 3 implements on
 | Status | Meaning | Set by |
 |---|---|---|
 | `uploaded` | Bytes validated (signature, PDF structure, page count, not encrypted) and stored; the row is committed | Upload (Phase 3) |
-| `queued` / `processing` / `completed` / `failed` | Reserved for the processing pipeline | Phase 4+ (not implemented) |
+| `queued` / `processing` / `completed` / `failed` | Processing state. The database rules exist (migration `0005`), but no endpoint or worker uses them yet | Phase 4, later steps |
 | `deleting` | Removed from the API; byte removal pending or failed | `DELETE` (Phase 3) |
 | `deleted` | Bytes removed; metadata tombstone kept until the retention purge | `DELETE` or the reconciler |
 
