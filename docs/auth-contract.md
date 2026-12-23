@@ -89,3 +89,43 @@ Phase 2 has only the browser cookie flow. A native app should not embed a WebVie
    - app-attestation signals as a throttle input, never as authentication.
 
 Native support would need its own threat-model update, security tests and explicit approval before it is enabled.
+
+## 4. Documents API (Phase 3)
+
+All document routes require `Authorization: Bearer`. Authorization comes from your workspace membership, which is checked on every request:
+- **non-members get 404**, and a document in another workspace looks exactly like one that doesn't exist;
+- **viewers get 403** on writes.
+
+| Method & path | Role | Request | Success | Notable errors |
+|---|---|---|---|---|
+| `POST /documents/upload?workspace_id=<uuid>` | editor, owner | Raw body. `Content-Type: application/pdf`; optional `X-PatramIQ-Filename: <percent-encoded UTF-8>` | **201** `DocumentOut` | 404/403 (membership), 415 (not `application/pdf`), 413 (>50 MB), 408 (slow body), 422 `invalid_file_signature` / `pdf_malformed` / `pdf_encrypted` / `pdf_page_limit` / `pdf_rejected`, 409 `duplicate_document` (+ `document_id` of the existing copy), 429 (30 uploads/hour/user), 503 `storage_unavailable` / `validation_unavailable` (safe to retry) |
+| `GET /documents?workspace_id=<uuid>&limit≤50&cursor=` | any member | – | **200** `{items: [DocumentOut], next_cursor}`, newest first | 404, 422 (bad limit/cursor) |
+| `GET /documents/{id}` | any member | – | **200** `DocumentOut` | 404 |
+| `DELETE /documents/{id}` | editor, owner | – | **204** (removed from the API immediately) | 404, 403 |
+
+`DocumentOut` has these fields:
+- `id`, `workspace_id`, `uploaded_by`;
+- `display_name` (normalised, display only);
+- `mime_type`, always `application/pdf` and determined by the server;
+- `size_bytes`, `sha256` (hex);
+- `page_count` (structural count);
+- `status` (`uploaded` in Phase 3);
+- `created_at`, `updated_at`.
+
+No storage paths or keys are ever returned, and **there is no download endpoint** in Phase 3.
+
+Browser example:
+
+```js
+await fetch(`/api/v1/documents/upload?workspace_id=${ws}`, {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${accessToken}`,
+    "Content-Type": "application/pdf",
+    "X-PatramIQ-Filename": encodeURIComponent(file.name),
+  },
+  body: file, // streamed by the browser; no multipart
+});
+```
+
+The document lifecycle and storage security are covered in `docs/document-lifecycle.md` and `docs/storage-security.md`.

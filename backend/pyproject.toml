@@ -15,6 +15,7 @@ dependencies = [
     "argon2-cffi>=23.1",
     "pyjwt>=2.9",
     "email-validator>=2.2",
+    "pypdfium2>=5.16",
 ]
 
 [dependency-groups]
@@ -40,6 +41,9 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "SIM", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106"]
+# Runs inside a container as an attacker; paths and broad handling are the point.
+"tests/sandbox/attacks.py" = ["S108", "S606", "SIM115"]
+"tests/sandbox/test_isolation.py" = ["S108"]
 # SQLAlchemy declarative idiom (__mapper_args__/__table_args__ class attributes).
 "app/db/models/**" = ["RUF012"]
 # Static, constant-only DDL strings in migrations.
@@ -51,14 +55,17 @@ strict = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["asyncpg.*"]
+module = ["asyncpg.*", "pypdfium2.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-markers = ["integration: requires running Postgres/Qdrant (docker compose)"]
-addopts = "-m 'not integration'"
+markers = [
+    "integration: requires running Postgres/Qdrant (docker compose)",
+    "sandbox: attacks the real PDF probe container (scripts/run_sandbox_tests.sh)",
+]
+addopts = "-m 'not integration and not sandbox'"
 
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]

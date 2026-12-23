@@ -11,7 +11,8 @@
 **/.pytest_cache/
 **/.mypy_cache/
 **/.ruff_cache/
-**/storage/
+storage/
+backend/storage/
 **/data/
 **/hf_cache/
 .git/

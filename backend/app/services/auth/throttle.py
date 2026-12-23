@@ -45,6 +45,7 @@ class LockNamespace(IntEnum):
     REGISTER_IP = 3
     REFRESH_IP = 4
     MEMBER_ADD = 5
+    UPLOAD_USER = 6
 
 
 # ---------------------------------------------------------------- pure helpers --------
@@ -82,7 +83,7 @@ async def lock(session: AsyncSession, namespace: LockNamespace, subject: bytes) 
     await session.execute(select(func.pg_advisory_xact_lock(int(namespace), lock_key(subject))))
 
 
-async def _db_now(session: AsyncSession) -> datetime:
+async def db_now(session: AsyncSession) -> datetime:
     """Wall clock from the database (same clock as event timestamps)."""
     value: datetime = (await session.execute(select(func.clock_timestamp()))).scalar_one()
     return value.astimezone(UTC)
@@ -105,7 +106,7 @@ async def reserve_login(
         if email_hmac is not None:
             await lock(session, LockNamespace.LOGIN_EMAIL, email_hmac)
         await lock(session, LockNamespace.LOGIN_IP, ip_hmac)
-        now = await _db_now(session)
+        now = await db_now(session)
 
         ip_count, ip_oldest = await auth_repo.count_events_by_ip(
             session,
@@ -146,7 +147,7 @@ async def _reserve_ip_window(
     retry: int | None = None
     async with tenant_transaction(session, None):
         await lock(session, namespace, ip_hmac)
-        now = await _db_now(session)
+        now = await db_now(session)
         count, oldest = await auth_repo.count_events_by_ip(
             session, ip_hmac, (attempt_kind,), now - timedelta(seconds=window_s)
         )
@@ -188,7 +189,7 @@ async def reserve_member_add(
     retry: int | None = None
     async with tenant_transaction(session, None):
         await lock(session, LockNamespace.MEMBER_ADD, actor_id.bytes)
-        now = await _db_now(session)
+        now = await db_now(session)
         count, oldest = await auth_repo.count_user_events(
             session, actor_id, "member_add", now - timedelta(seconds=MEMBER_ADD_WINDOW_S)
         )

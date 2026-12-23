@@ -22,6 +22,8 @@ from app.core.middleware import (
 from app.core.security import CSRF_HEADER
 from app.db.session import create_engine, create_session_factory
 from app.services.auth.service import AuthService
+from app.services.documents.service import DocumentService
+from app.services.storage.local import LocalStorageBackend
 from app.services.vectorstore.qdrant_provider import create_qdrant_client
 from app.services.workspaces.service import WorkspaceService
 
@@ -37,6 +39,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.db_engine = engine
     app.state.session_factory = create_session_factory(engine)
     app.state.qdrant = create_qdrant_client(settings)
+    # Fails startup if the storage root is unsafe (symlink, wrong owner, not a directory).
+    app.state.document_service = DocumentService(
+        settings, LocalStorageBackend(settings.storage_local_root)
+    )
     logger.info("startup", extra={"env": settings.env})
     try:
         yield
@@ -77,7 +83,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             max_age=600,
         )
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.trusted_hosts)
-    app.add_middleware(BodySizeLimitMiddleware, default_limit=settings.max_request_body_bytes)
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        default_limit=settings.max_request_body_bytes,
+        # Exact upload route only; enforced on the stream, incl. chunked bodies.
+        path_limits={f"{settings.api_prefix}/documents/upload": settings.max_upload_bytes},
+    )
     docs_paths = frozenset(
         p for p in (app.docs_url, app.openapi_url, f"{app.docs_url}/oauth2-redirect") if p
     )

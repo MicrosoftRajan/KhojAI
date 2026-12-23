@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import tempfile
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -10,6 +12,9 @@ from pydantic import BaseModel, ConfigDict
 
 from app.config import Settings
 from app.main import create_app
+
+# Private (0700) per-session storage root for apps started in unit tests.
+_UNIT_STORAGE = Path(tempfile.mkdtemp(prefix="patramiq-unit-storage-"))
 
 
 def make_settings(**overrides: Any) -> Settings:
@@ -26,6 +31,9 @@ def make_settings(**overrides: Any) -> Settings:
         # Cheap Argon2 for test speed; production uses the OWASP profile defaults.
         "argon2_memory_kib": 8192,
         "argon2_time_cost": 1,
+        "storage_local_root": _UNIT_STORAGE / "store",
+        # Host tests have no probe container; the real one is covered by tests/sandbox.
+        "pdf_probe_mode": "subprocess",
     }
     base.update(overrides)
     return Settings(**base)

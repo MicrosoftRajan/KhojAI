@@ -1,0 +1,10 @@
+# TEST OVERLAY for backend/scripts/run_sandbox_tests.sh: separate image tags and API port, so
+# the sandbox suite can run next to a developer's normal stack.
+services:
+  api:
+    image: patramiq-api:sandbox
+    ports: !override ["127.0.0.1:18000:8000"]
+  migrate:
+    image: patramiq-api:sandbox
+  pdf-probe:
+    image: patramiq-pdf-probe:sandbox

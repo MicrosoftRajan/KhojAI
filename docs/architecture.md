@@ -338,3 +338,51 @@ Residual risks:
    Downgrading `0002` intentionally leaves the privilege hardening in place, so a downgrade can never weaken security. It deletes only the throttle-attempt rows.
 
 New event kinds: `login_attempt`, `register_attempt`, `refresh_attempt`, `refresh_throttled`, `register_throttled`, `member_add_throttled`. No new index was added: the existing `(ip_hmac, created_at)`, `(email_hmac, created_at)` and `(kind, created_at)` indexes serve the counts.
+
+### Phase 3 — Secure document management and upload foundation (2026-12-22)
+Implemented:
+- migration `0003` (`documents` and `document_events`, RLS, a hardened `app_editor_workspace_ids()`);
+- migration `0004` (the app role may UPDATE only `status`, `deleted_at` and `updated_at` on `documents`; a downgrade keeps the narrower grant);
+- the storage abstraction with a hardened local backend;
+- raw-body PDF upload with streaming validation and the sandboxed pypdfium2 probe;
+- list, get and delete with workspace authorization;
+- soft delete with reconciliation and retention, and document audit events.
+
+Details are in `docs/document-lifecycle.md`, `docs/storage-security.md` and `docs/auth-contract.md` §4.
+
+**Decisions (user-approved):** pypdfium2 for structural validation; raw `application/pdf` body (no multipart parser); limits of 50 MB, 500 pages and 30 uploads per user per hour.
+
+**Deviations from the roadmap and earlier plan:**
+- **No job table or worker loop yet.** The Phase 3 spec limits lifecycle transitions to what this phase needs; the queue arrives with Phase 4 processing.
+- **Status names follow the Phase 3 spec** (`uploaded`, …, `completed`) instead of the roadmap's `queued`/`ready`. Upload sets `uploaded`, never `queued`.
+- **No download endpoint.** It was not required, and it reduces the attack surface. Tests assert that no route serves bytes.
+- **`page_count` is stored at upload.** It is the structural count from validation, not extraction.
+- **`document_events` is a separate audit table** (`auth_events` stays auth-only).
+- **The upload throttle counts per user** (advisory lock + reserve, the same pattern as Phase 2). Per-process `CapacityLimiter`s guard only this instance's memory, disk and CPU; they are resource guards, not rate limits.
+- **PDF validation runs in its own container** (`pdf-probe`): no network, secrets or storage, plus a seccomp allowlist per PDF. A review showed that the first version, a child process of the API, could reach all API secrets, storage and the network. The API memory limit is back to 512 MB. See `docs/storage-security.md`.
+- **Unit tests for the probe run the real subprocess.** The memory-starvation test runs only on Linux, where RLIMIT_AS is enforced; on the Linux image it was verified separately.
+
+**Threat model additions:**
+
+| Threat | Mitigation |
+|---|---|
+| IDOR/BOLA on documents | Membership-joined queries + RLS (`documents_select`), identical 404 for missing and other-tenant documents, audited `access_denied` |
+| Viewer writes | Route role check (403) + RLS editor-only INSERT/UPDATE; INSERT also requires `uploaded_by = current user` |
+| MIME/extension spoofing, polyglots | Client MIME used only as a 415 gate; strict `%PDF-x.y` at offset 0 checked on the first bytes before anything reaches disk; PDFium structure check |
+| Malicious PDF / parser exploit, decompression or page bombs | Separate container (no network, secrets, storage or capabilities; own uid) receiving one read-only descriptor; per-PDF process with rlimits and a seccomp allowlist; timeout + kill; parse-only; page cap; fails closed |
+| Upload DoS | Body cap before and while reading (incl. chunked), idle and total timeouts, atomic per-user hourly budget, per-process concurrency caps |
+| Path traversal, symlinks | Random regex-validated keys; display-only filenames; `O_NOFOLLOW` + dir-fd walks; root ownership and mode checks; no-overwrite `linkat` |
+| Upload/delete races | Partial unique index `(workspace_id, sha256) WHERE deleted_at IS NULL`; `FOR UPDATE` on delete; promoted file removed on insert failure |
+| Partial failures | Staging always removed; `deleting` state; reconciler (dry run by default) for partial deletes, orphans and retention |
+| App role rewriting document ownership or storage columns | Column-level UPDATE grant: `status`, `deleted_at`, `updated_at` only (`0004`) |
+| Audit tampering, hard deletes by the app | App role has no DELETE on `documents`, no UPDATE/DELETE on `document_events`; hard purge only by the migrator-run reconciler |
+| Information leakage | No keys, paths or parser errors in responses; no filenames, bytes or tokens in logs or audit rows (tested) |
+
+**Residual risks:**
+- The local storage backend is not encrypted at rest.
+- Storage is single-host (a shared volume, or the future object-storage backend, is needed for multiple API hosts).
+- PDFium is a large C++ attack surface. It is contained by the `pdf-probe` container and seccomp, but shares the host kernel.
+- There is no storage quota, and slow uploads can hold upload slots (`docs/storage-security.md`).
+- RLIMIT_AS is not enforced on macOS dev hosts.
+- The duplicate 409 reveals to workspace members that identical bytes already exist in their own workspace (intended).
+- Retention of `document_events` is not yet defined.
