@@ -10,6 +10,15 @@ from pydantic import ValidationError
 
 from app.config import Settings
 
+
+def qdrant_token(claims: Any) -> str:
+    """Shaped like a Qdrant token; built here so that no token-like string is committed."""
+    return f"h.{base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip('=')}.s"
+
+
+_READ = {"collection": "chunks", "access": "r"}
+READ_TOKEN = qdrant_token({"access": [_READ], "exp": 4_000_000_000})
+
 SECURE_PROD: dict[str, Any] = {
     "env": "prod",
     "trusted_hosts": ["api.example.com"],
@@ -19,7 +28,7 @@ SECURE_PROD: dict[str, Any] = {
     "db_user": "patramiq_app",
     "db_password": "a-strong-password",
     "qdrant_url": "https://qdrant.internal:6333",
-    "qdrant_api_key": "qdrant-key-value",
+    "qdrant_api_key": READ_TOKEN,
     "jwt_signing_keys": json.dumps({"k1": base64.urlsafe_b64encode(b"k" * 32).decode()}),
     "identifier_hash_key": "i" * 40,
 }
@@ -58,6 +67,26 @@ def test_prod_rejects_insecure_settings(override: dict[str, Any], expected_fragm
     assert expected_fragment in str(exc.value)
 
 
+@pytest.mark.parametrize(
+    "credential",
+    [
+        "an-opaque-admin-key",
+        "a.b.c",
+        qdrant_token(["not", "an", "object"]),
+        qdrant_token({"exp": 4_000_000_000}),  # Qdrant's default would make this an admin
+        qdrant_token({"access": "m", "exp": 4_000_000_000}),
+        qdrant_token({"access": "r", "exp": 4_000_000_000}),  # every collection
+        qdrant_token({"access": [], "exp": 4_000_000_000}),
+        qdrant_token({"access": [_READ, {**_READ, "access": "rw"}], "exp": 4_000_000_000}),
+        qdrant_token({"access": [_READ]}),  # never expires
+    ],
+)
+def test_prod_refuses_an_overpowered_qdrant_credential(credential: str) -> None:
+    with pytest.raises(ValidationError, match="read-only collection token") as exc:
+        Settings(**{**SECURE_PROD, "qdrant_api_key": credential})
+    assert credential not in str(exc.value)
+
+
 def test_insecure_qdrant_http_allowed_only_when_acknowledged() -> None:
     s = Settings(
         **{
@@ -74,7 +103,7 @@ def test_validation_error_never_echoes_secret_values() -> None:
         Settings(**{**SECURE_PROD, "expose_docs": True})
     text = str(exc.value)
     assert "a-strong-password" not in text
-    assert "qdrant-key-value" not in text
+    assert READ_TOKEN not in text
 
 
 def test_secrets_hidden_in_repr_and_url() -> None:

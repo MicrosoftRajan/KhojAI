@@ -39,6 +39,28 @@ def _b64decode(value: str) -> bytes:
     return base64.urlsafe_b64decode(padded.encode())
 
 
+def _is_scoped_read_token(value: str) -> bool:
+    """True for a Qdrant token that grants only read access to named collections. The signature
+    is Qdrant's to check; this catches a deployment that hands the API too much power."""
+    parts = value.split(".")
+    if len(parts) != 3:
+        return False
+    try:
+        claims = json.loads(_b64decode(parts[1]))
+    except ValueError:  # includes binascii, Unicode and JSON errors
+        return False
+    access = claims.get("access") if isinstance(claims, dict) else None
+    return (
+        isinstance(access, list)
+        and bool(access)
+        and isinstance(claims.get("exp"), int)
+        and all(
+            isinstance(a, dict) and a.get("access") == "r" and bool(a.get("collection"))
+            for a in access
+        )
+    )
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="PATRAMIQ_",
@@ -77,6 +99,8 @@ class Settings(BaseSettings):
 
     # --- Qdrant ---
     qdrant_url: str = "http://localhost:6333"
+    # The API's credential: a read-only, collection-scoped token (scripts/mint_qdrant_token.py).
+    # Qdrant's admin key is refused in staging/prod.
     qdrant_api_key: SecretStr | None = None
     qdrant_timeout_s: int = Field(default=5, gt=0)
     # Plain HTTP to Qdrant is allowed outside dev only on an isolated internal network,
@@ -244,6 +268,8 @@ class Settings(BaseSettings):
             problems.append("db_user must be the least-privilege application role")
         if self.qdrant_api_key is None or not self.qdrant_api_key.get_secret_value():
             problems.append("qdrant_api_key is required")
+        elif not _is_scoped_read_token(self.qdrant_api_key.get_secret_value()):
+            problems.append("qdrant_api_key must be a read-only collection token, not an admin key")
         if self.qdrant_url.startswith("http://") and not self.qdrant_allow_insecure_transport:
             problems.append("qdrant_url must use https (or acknowledge an isolated network)")
         if self.log_level == "DEBUG":

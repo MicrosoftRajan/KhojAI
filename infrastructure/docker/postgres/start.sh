@@ -2,6 +2,10 @@
 # Copies TLS material to a postgres-owned location with strict permissions (Postgres
 # refuses a world-readable key), then hands over to the official entrypoint, which
 # drops privileges to the postgres user.
+#
+# Logging must never contain document text. A rejected row is quoted in an error's DETAIL and
+# COPY/JSON input in its CONTEXT; `terse` drops both. Bound parameters are never logged.
+# SQL text is still logged on errors, so values must always be bound, never inlined.
 set -eu
 install -d -o postgres -g postgres -m 0700 /var/lib/postgresql/tls
 install -o postgres -g postgres -m 0600 /tls-src/server.key /var/lib/postgresql/tls/server.key
@@ -16,4 +20,7 @@ exec docker-entrypoint.sh postgres \
   -c hba_file=/etc/postgresql/pg_hba.conf \
   -c password_encryption=scram-sha-256 \
   -c log_connections=on \
-  -c log_statement=ddl
+  -c log_statement=ddl \
+  -c log_error_verbosity=terse \
+  -c log_parameter_max_length=0 \
+  -c log_parameter_max_length_on_error=0

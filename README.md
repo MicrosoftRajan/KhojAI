@@ -50,9 +50,22 @@ docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-com
 #   docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.test.yml run --rm migrate
 bash backend/scripts/run_integration_tests.sh
 
-# PDF probe isolation: attacks the real containers in its own compose project (needs internet)
+# PDF probe isolation, Qdrant credentials and Postgres log hygiene: attacks the real containers
+# in their own compose project (needs internet)
 bash backend/scripts/run_sandbox_tests.sh
 ```
+
+### Qdrant credentials
+
+| Secret file | Purpose | Who gets it |
+|---|---|---|
+| `patramiq_qdrant_api_key` | Full admin | Qdrant itself and one-shot operations commands |
+| `patramiq_qdrant_jwt_secret` | Signs scoped tokens | Qdrant itself and whoever mints tokens |
+| `patramiq_qdrant_api_token` | Read-only, one collection, 90 days | The API (mounted as `patramiq_qdrant_api_key`) |
+
+**Existing checkouts:** run `bash backend/scripts/dev_bootstrap.sh` once before the next `up`. It adds the two new files and keeps your other secrets.
+
+**Renewal:** `dev_bootstrap.sh` renews the token in its last 7 days. Restart the `api` container afterwards; an expired token makes `/health/ready` report Qdrant as unavailable. For other environments, use `python3 backend/scripts/mint_qdrant_token.py --help`. Replacing the JWT secret invalidates every token at once.
 
 ## Documents (Phase 3)
 PDF upload and management. The API rules are in [docs/auth-contract.md §4](docs/auth-contract.md); also see [docs/document-lifecycle.md](docs/document-lifecycle.md) and [docs/storage-security.md](docs/storage-security.md).
@@ -73,7 +86,7 @@ Frontend and client rules (token storage, CSRF headers, single-flight refresh, e
 
 All settings use the `PATRAMIQ_` environment-variable prefix; see [backend/.env.example](backend/.env.example). Secrets are read from files under `/run/secrets/` named after the variable in lower case, for example `patramiq_db_password`. Never commit `.env` files or secrets.
 
-In `staging` and `prod`, the service refuses to start with insecure settings. That includes TLS verification disabled, a missing Qdrant API key, wildcard CORS or hosts, API docs exposed, or a superuser database role.
+In `staging` and `prod`, the service refuses to start with insecure settings. That includes TLS verification disabled, a missing Qdrant credential or one with more than read access to named collections, wildcard CORS or hosts, API docs exposed, or a superuser database role.
 
 ## Dependencies
 

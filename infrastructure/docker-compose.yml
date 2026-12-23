@@ -43,7 +43,7 @@ services:
     entrypoint: ["/bin/sh", "/opt/patramiq/start.sh"]
     environment:
       QDRANT__TELEMETRY_DISABLED: "true"
-    secrets: [patramiq_qdrant_api_key]
+    secrets: [patramiq_qdrant_api_key, patramiq_qdrant_jwt_secret]
     volumes:
       - qdrant_data:/qdrant/storage
       - ./docker/qdrant/start.sh:/opt/patramiq/start.sh:ro
@@ -78,7 +78,9 @@ services:
       PATRAMIQ_STORAGE_LOCAL_ROOT: /var/lib/patramiq/storage
     secrets:
       - patramiq_db_password
-      - patramiq_qdrant_api_key
+      # A read-only token for the chunk collection, never Qdrant's admin key.
+      - source: patramiq_qdrant_api_token
+        target: patramiq_qdrant_api_key
       - patramiq_jwt_signing_keys
       - patramiq_identifier_hash_key
     volumes:
@@ -189,6 +191,10 @@ secrets:
     file: ./secrets/patramiq_db_password
   patramiq_qdrant_api_key:
     file: ./secrets/patramiq_qdrant_api_key
+  patramiq_qdrant_jwt_secret:
+    file: ./secrets/patramiq_qdrant_jwt_secret
+  patramiq_qdrant_api_token:
+    file: ./secrets/patramiq_qdrant_api_token
   patramiq_jwt_signing_keys:
     file: ./secrets/patramiq_jwt_signing_keys
   patramiq_identifier_hash_key:

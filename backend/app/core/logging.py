@@ -1,7 +1,8 @@
 """Structured JSON logging with request correlation and secret redaction.
 
 Policy: log events and identifiers, never credentials, tokens, prompts, questions or
-document text. Redaction is a safety net, not a licence to log sensitive values.
+document text. Redaction is a safety net, not a licence to log sensitive values. Database and
+validation errors are logged without their message, because it quotes the rejected data.
 """
 
 from __future__ import annotations
@@ -10,9 +11,13 @@ import json
 import logging
 import re
 import sys
+import traceback
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
+
+from pydantic import ValidationError
+from sqlalchemy.exc import StatementError
 
 request_id_ctx: ContextVar[str | None] = ContextVar("request_id", default=None)
 
@@ -50,6 +55,44 @@ def redact(value: Any, key: str | None = None) -> Any:
     return value
 
 
+# Driver errors quote the rejected row or argument, which may be document text.
+_DRIVER_MODULES = ("asyncpg.", "sqlalchemy.dialects.")
+
+
+def _describe(exc: BaseException) -> str:
+    """``type: message``, without the message where a library puts input values in it."""
+    cls = type(exc)
+    name = f"{cls.__module__}.{cls.__qualname__}"
+    if isinstance(exc, ValidationError):
+        # Not the field path either: an unexpected key in it comes from the input.
+        errors = exc.errors(include_input=False, include_context=False, include_url=False)
+        return f"{name}: {exc.title}: {', '.join(sorted({e['type'] for e in errors}))}"
+    if isinstance(exc, StatementError) or cls.__module__.startswith(_DRIVER_MODULES):
+        found = {k: getattr(exc, k, None) for k in ("sqlstate", "table_name", "constraint_name")}
+        facts = " ".join(f"{k}={v}" for k, v in found.items() if isinstance(v, str))
+        return f"{name}: [details withheld] {facts}".rstrip()
+    return f"{name}: {exc}"
+
+
+def _format_exception(exc: BaseException) -> str:
+    """Traceback of the whole chain, oldest first, using ``_describe`` for every exception."""
+    chain: list[BaseException] = []
+    queue: list[BaseException | None] = [exc]
+    while queue and len(chain) < 20:
+        current = queue.pop(0)
+        if current is None or any(current is seen for seen in chain):
+            continue
+        chain.append(current)
+        queue.append(
+            current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+        )
+        if isinstance(current, BaseExceptionGroup):
+            queue.extend(current.exceptions)
+    return "\n".join(
+        "".join(traceback.format_tb(e.__traceback__)) + _describe(e) for e in reversed(chain)
+    )
+
+
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, Any] = {
@@ -67,7 +110,8 @@ class JsonFormatter(logging.Formatter):
         if record.exc_info:
             # Exception type + redacted traceback, server-side only; never sent to clients.
             payload["exc_type"] = record.exc_info[0].__name__ if record.exc_info[0] else None
-            payload["exc"] = redact(self.formatException(record.exc_info))
+            if record.exc_info[1] is not None:
+                payload["exc"] = redact(_format_exception(record.exc_info[1]))
         return json.dumps(payload, ensure_ascii=False, default=str)
 
 
