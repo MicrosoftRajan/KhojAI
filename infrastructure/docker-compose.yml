@@ -21,7 +21,13 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/pg_superuser_password
       POSTGRES_INITDB_ARGS: "--auth-local=peer --auth-host=scram-sha-256"
-    secrets: [pg_superuser_password, pg_migrator_password, patramiq_db_password]
+    secrets:
+      - pg_superuser_password
+      - pg_migrator_password
+      - patramiq_db_password
+      - patramiq_worker_db_password
+      - patramiq_broker_db_password
+      - patramiq_indexer_db_password
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./docker/postgres/start.sh:/opt/patramiq/start.sh:ro
@@ -43,7 +49,7 @@ services:
     entrypoint: ["/bin/sh", "/opt/patramiq/start.sh"]
     environment:
       QDRANT__TELEMETRY_DISABLED: "true"
-    secrets: [patramiq_qdrant_api_key]
+    secrets: [patramiq_qdrant_api_key, patramiq_qdrant_jwt_secret]
     volumes:
       - qdrant_data:/qdrant/storage
       - ./docker/qdrant/start.sh:/opt/patramiq/start.sh:ro
@@ -78,7 +84,9 @@ services:
       PATRAMIQ_STORAGE_LOCAL_ROOT: /var/lib/patramiq/storage
     secrets:
       - patramiq_db_password
-      - patramiq_qdrant_api_key
+      # A read-only token for the chunk collection, never Qdrant's admin key.
+      - source: patramiq_qdrant_api_token
+        target: patramiq_qdrant_api_key
       - patramiq_jwt_signing_keys
       - patramiq_identifier_hash_key
     volumes:
@@ -122,6 +130,209 @@ services:
           memory: 640m # 2 probes x 256 MiB + supervisor
           cpus: "2"
           pids: 32
+
+  # Renders untrusted PDF pages. The same rules as pdf-probe apply. Only the ingestion worker
+  # mounts its socket; the API never does.
+  pdf-render:
+    <<: *hardening
+    build:
+      context: ../backend
+      target: pdf-render
+    image: patramiq-pdf-render:dev
+    user: "10004:10004"
+    environment:
+      RENDER_CLIENT_UID: "10005" # the ingestion worker
+    read_only: true
+    cap_drop: [ALL]
+    network_mode: none
+    ipc: private
+    volumes:
+      - pdf_render_socket:/run/patramiq-render
+    deploy:
+      resources:
+        limits:
+          memory: 1280m # 2 pages x 512 MiB + supervisor holding 2 images
+          cpus: "2"
+          pids: 32
+
+  # Gives the ingestion worker the one PDF its live lease covers, as an open read-only file.
+  # The only processing service with document storage. Runs with `--profile processing`.
+  storage-broker:
+    <<: *hardening
+    image: patramiq-api:dev
+    build:
+      context: ../backend
+    profiles: ["processing"]
+    user: "10001:10001" # owner of the stored files
+    read_only: true
+    cap_drop: [ALL]
+    command: ["python", "-m", "app.workers.broker"]
+    environment:
+      PATRAMIQ_ENV: dev
+      PATRAMIQ_DB_HOST: postgres
+      PATRAMIQ_DB_NAME: patramiq
+      PATRAMIQ_DB_SSL_MODE: verify-full
+      PATRAMIQ_DB_SSL_ROOT_CERT: /etc/patramiq/ca.crt
+      PATRAMIQ_BROKER_CLIENT_UID: "10005"
+    secrets:
+      - source: patramiq_broker_db_password
+        target: patramiq_db_password
+    volumes:
+      - ./docker/certs/ca.crt:/etc/patramiq/ca.crt:ro
+      - doc_storage:/var/lib/patramiq/storage:ro
+      - storage_broker_socket:/run/patramiq-broker
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.workers.broker", "--healthcheck"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+          pids: 64
+
+  # Extracts queued documents. Has its own database role and two sockets: no storage, signing
+  # keys, Qdrant access, published port or internet. Runs with `--profile processing`.
+  # It uses the FIXTURE provider (made-up text) until the Patram adapter exists.
+  ingestion-worker:
+    <<: *hardening
+    image: patramiq-api:dev
+    build:
+      context: ../backend
+    profiles: ["processing"]
+    user: "10005:10001" # own uid; the group may use the sockets
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    cap_drop: [ALL]
+    stop_grace_period: 2m # finishes the pages in progress
+    command: ["python", "-m", "app.workers.ingestion"]
+    environment:
+      PATRAMIQ_ENV: dev
+      PATRAMIQ_DB_HOST: postgres
+      PATRAMIQ_DB_NAME: patramiq
+      PATRAMIQ_DB_SSL_MODE: verify-full
+      PATRAMIQ_DB_SSL_ROOT_CERT: /etc/patramiq/ca.crt
+      PATRAMIQ_PARSER_PROVIDER: fixture
+    secrets:
+      - source: patramiq_worker_db_password
+        target: patramiq_db_password
+    volumes:
+      - ./docker/certs/ca.crt:/etc/patramiq/ca.crt:ro
+      - storage_broker_socket:/run/patramiq-broker:ro
+      - pdf_render_socket:/run/patramiq-render:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      storage-broker:
+        condition: service_healthy
+      pdf-render:
+        condition: service_healthy
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.workers.ingestion", "--healthcheck"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 384m
+          pids: 64
+
+  # The embedding model: text in, vectors out. No network, secrets, database or storage. Runs
+  # with `--profile indexing`, after `python scripts/fetch_model.py --model me5-small`.
+  embedder:
+    <<: *hardening
+    image: patramiq-embedder:dev
+    build:
+      context: ../backend
+      target: embedder
+    profiles: ["indexing"]
+    network_mode: none
+    user: "10007:10007"
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      EMBEDDER_MODEL: me5-small
+      EMBEDDER_CLIENT_UIDS: "10001,10006" # API and indexer
+    volumes:
+      - embedder_socket:/run/patramiq-embed
+      - type: bind
+        source: ../backend/.cache/models
+        target: /models
+        read_only: true
+        bind: { create_host_path: false }
+    deploy:
+      resources:
+        limits:
+          memory: 1536m # estimate for me5-small; measure before changing the model
+          cpus: "2"
+          pids: 64
+
+  # Chunks, embeds and indexes finished extractions. Its own database role, a token that can only
+  # write points of the chunk collection, and the embedder socket: no storage, signing keys or
+  # admin key. Runs with `--profile indexing`, after `index-admin create` and `activate`.
+  indexer:
+    <<: *hardening
+    image: patramiq-indexer:dev
+    build:
+      context: ../backend
+      target: indexer
+    profiles: ["indexing"]
+    user: "10006:10001" # own uid; the group may use the embedder socket
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    cap_drop: [ALL]
+    stop_grace_period: 2m
+    environment:
+      PATRAMIQ_ENV: dev
+      PATRAMIQ_DB_HOST: postgres
+      PATRAMIQ_DB_NAME: patramiq
+      PATRAMIQ_DB_SSL_MODE: verify-full
+      PATRAMIQ_DB_SSL_ROOT_CERT: /etc/patramiq/ca.crt
+      PATRAMIQ_QDRANT_URL: http://qdrant:6333
+      PATRAMIQ_QDRANT_ALLOW_INSECURE_TRANSPORT: "true" # internal network, see the api service
+      PATRAMIQ_EMBEDDING_MODEL: me5-small
+      PATRAMIQ_TOKENIZER_PATH: /models/intfloat--multilingual-e5-base/d128750597153bb5987e10b1c3493a34e5a4502a/tokenizer.json
+    secrets:
+      - source: patramiq_indexer_db_password
+        target: patramiq_db_password
+      - source: patramiq_qdrant_indexer_token
+        target: patramiq_qdrant_api_key
+    volumes:
+      - ./docker/certs/ca.crt:/etc/patramiq/ca.crt:ro
+      - embedder_socket:/run/patramiq-embed:ro
+      - type: bind
+        source: ../backend/.cache/models
+        target: /models
+        read_only: true
+        bind: { create_host_path: false }
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+      embedder:
+        condition: service_healthy
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.workers.indexer", "--healthcheck"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          pids: 64
 
   # One-shot schema migration (owner role). Never started by `up`:
   #   docker compose -f infrastructure/docker-compose.yml run --rm migrate
@@ -180,6 +391,36 @@ services:
         condition: service_healthy
     networks: [data]
 
+  # Embedding spaces and the vector index (migrator role + Qdrant's admin key):
+  #   docker compose -f infrastructure/docker-compose.yml run --rm index-admin list
+  index-admin:
+    image: patramiq-api:dev
+    profiles: ["tools"]
+    user: "10001:10001"
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    entrypoint: ["python", "scripts/manage_index.py"]
+    environment:
+      PATRAMIQ_DB_HOST: postgres
+      PATRAMIQ_DB_NAME: patramiq
+      PATRAMIQ_DB_SSL_MODE: verify-full
+      PATRAMIQ_DB_SSL_ROOT_CERT: /etc/patramiq/ca.crt
+      PATRAMIQ_QDRANT_URL: http://qdrant:6333
+    secrets:
+      - source: pg_migrator_password
+        target: patramiq_migrator_db_password
+      - patramiq_qdrant_api_key
+    volumes:
+      - ./docker/certs/ca.crt:/etc/patramiq/ca.crt:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    networks: [data]
+
 secrets:
   pg_superuser_password:
     file: ./secrets/pg_superuser_password
@@ -187,8 +428,20 @@ secrets:
     file: ./secrets/pg_migrator_password
   patramiq_db_password:
     file: ./secrets/patramiq_db_password
+  patramiq_worker_db_password:
+    file: ./secrets/patramiq_worker_db_password
+  patramiq_broker_db_password:
+    file: ./secrets/patramiq_broker_db_password
+  patramiq_indexer_db_password:
+    file: ./secrets/patramiq_indexer_db_password
+  patramiq_qdrant_indexer_token:
+    file: ./secrets/patramiq_qdrant_indexer_token
   patramiq_qdrant_api_key:
     file: ./secrets/patramiq_qdrant_api_key
+  patramiq_qdrant_jwt_secret:
+    file: ./secrets/patramiq_qdrant_jwt_secret
+  patramiq_qdrant_api_token:
+    file: ./secrets/patramiq_qdrant_api_token
   patramiq_jwt_signing_keys:
     file: ./secrets/patramiq_jwt_signing_keys
   patramiq_identifier_hash_key:
@@ -211,3 +464,23 @@ volumes:
       type: tmpfs
       device: tmpfs
       o: "size=64k,mode=2750,uid=10002,gid=10001"
+  # Same, for the page renderer. The group is the one the ingestion worker runs with.
+  pdf_render_socket:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=64k,mode=2750,uid=10004,gid=10001"
+  storage_broker_socket:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=64k,mode=2750,uid=10001,gid=10001"
+  # Owned by the embedder; its group is the one the API and the indexer run with.
+  embedder_socket:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=64k,mode=2750,uid=10007,gid=10001"

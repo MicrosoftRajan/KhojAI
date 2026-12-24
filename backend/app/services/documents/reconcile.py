@@ -5,7 +5,8 @@
 3. Orphan objects (no live/deleting row references them, e.g. a crash between promote and
    insert) older than ``orphan_age_s``: removed. The age guard avoids racing an in-flight
    upload, which promotes its object just before inserting the row.
-4. ``deleted`` tombstones older than ``purge_days``: hard-deleted (audit row ``purged``).
+4. ``deleted`` tombstones older than ``purge_days``: hard-deleted (audit row ``purged``), but
+   not while a vector purge is unfinished: its job is the only record of what to remove.
 
 Dry run by default: with ``apply=False`` nothing is changed and the report shows what
 would happen.
@@ -110,8 +111,10 @@ async def reconcile(
         rows = (
             await conn.execute(
                 text(
-                    "SELECT id, workspace_id FROM documents "
-                    "WHERE status = 'deleted' AND deleted_at < :before"
+                    "SELECT id, workspace_id FROM documents d "
+                    "WHERE status = 'deleted' AND deleted_at < :before AND NOT EXISTS ("
+                    "SELECT 1 FROM embedding_jobs j WHERE j.document_id = d.id "
+                    "AND j.operation = 'purge' AND j.status <> 'completed')"
                 ),
                 {"before": before},
             )

@@ -141,7 +141,8 @@ SELECT p.oid::regprocedure::text AS sig,
        coalesce(array_to_string(p.proconfig, ','), '') AS config,
        EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
                WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public_exec,
-       ARRAY(SELECT r FROM unnest(ARRAY['patramiq_app', 'patramiq_worker', 'patramiq_broker']) r
+       ARRAY(SELECT r FROM unnest(ARRAY['patramiq_app', 'patramiq_worker', 'patramiq_broker',
+                                      'patramiq_indexer']) r
              WHERE has_function_privilege(r, p.oid, 'EXECUTE')) AS executors
 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
 WHERE n.nspname = 'public' AND p.prosecdef
@@ -153,6 +154,7 @@ async def test_security_definer_functions_are_hardened(migrator_engine: AsyncEng
     async with migrator_engine.connect() as conn:
         rows = (await conn.execute(text(_DEFINERS_SQL))).mappings().all()
     app, worker, broker = ["patramiq_app"], ["patramiq_worker"], ["patramiq_broker"]
+    indexer = ["patramiq_indexer"]
     assert {r["sig"]: r["executors"] for r in rows} == {
         "app_member_workspace_ids()": app,
         "app_owner_workspace_ids()": app,
@@ -166,6 +168,15 @@ async def test_security_definer_functions_are_hardened(migrator_engine: AsyncEng
         "broker_resolve_input(text)": broker,
         "processing_close_active(uuid,text)": [],
         "processing_on_document_deleted()": [],
+        "app_request_indexing(uuid)": app,
+        "indexer_leased_source()": indexer,
+        "indexer_claim_job(text,integer,uuid,text)": indexer,
+        "indexer_heartbeat(integer)": indexer,
+        "indexer_finish_job(text,text,integer,integer)": indexer,
+        "embedding_close_active(uuid,text)": [],
+        "embedding_enqueue(uuid,uuid,uuid,uuid)": [],
+        "embedding_on_extraction_completed()": [],
+        "embedding_on_document_deleted()": [],
     }, "unexpected SECURITY DEFINER function set: review and harden any new one"
     for r in rows:
         assert r["owner"] == "patramiq_migrator", r

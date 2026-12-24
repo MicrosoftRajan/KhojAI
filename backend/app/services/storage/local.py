@@ -61,6 +61,27 @@ def _open_dir(name: str, *, dir_fd: int | None, create: bool, what: str) -> int:
     return fd
 
 
+def open_stored(root: Path, key: str) -> int:
+    """Read-only descriptor of one stored object. Works on a read-only mount and creates
+    nothing, unlike ``LocalStorageBackend``."""
+    workspace, name = validate_storage_key(key)
+    root_fd = _open_dir(str(root), dir_fd=None, create=False, what="storage root")
+    try:
+        ws_fd = _open_dir(workspace, dir_fd=root_fd, create=False, what="workspace directory")
+    finally:
+        os.close(root_fd)
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=ws_fd)
+    except OSError as exc:
+        raise StorageError("cannot open the stored object") from exc
+    finally:
+        os.close(ws_fd)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise StorageError("stored object is not a regular file")
+    return fd
+
+
 class _LocalStagingFile:
     def __init__(self, backend: LocalStorageBackend) -> None:
         self._backend = backend

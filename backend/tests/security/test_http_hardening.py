@@ -7,6 +7,8 @@ from collections.abc import Callable, Iterator
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.unit.test_config import READ_TOKEN
+
 
 def _assert_error_shape(body: dict[str, object], code: str) -> None:
     err = body["error"]
@@ -39,7 +41,7 @@ def test_hsts_enabled_when_production_like(app_factory: Callable[..., FastAPI]) 
         db_ssl_mode="verify-full",
         db_ssl_root_cert=Path("/nonexistent/ca.crt"),
         db_password="pw",
-        qdrant_api_key="k",
+        qdrant_api_key=READ_TOKEN,
         qdrant_allow_insecure_transport=True,
         cors_allowed_origins=["https://app.example.com"],
         jwt_signing_keys='{"k1": "' + "a" * 43 + '"}',

@@ -19,6 +19,10 @@ export PATRAMIQ_IT_DB_CA="$ROOT/infrastructure/docker/certs/ca.crt"
 PATRAMIQ_IT_APP_DB_PASSWORD="$(cat "$SECRETS/patramiq_db_password")"
 PATRAMIQ_MIGRATOR_DB_PASSWORD="$(cat "$SECRETS/pg_migrator_password")"
 export PATRAMIQ_IT_APP_DB_PASSWORD PATRAMIQ_MIGRATOR_DB_PASSWORD
+# The disposable `qdrant-test` of docker-compose.test.yml, never the stack's own Qdrant.
+export PATRAMIQ_IT_QDRANT_URL=http://127.0.0.1:56333
+PATRAMIQ_IT_QDRANT_KEY="$(cat "$SECRETS/patramiq_qdrant_api_key")"
+export PATRAMIQ_IT_QDRANT_KEY
 
 # Settings consumed by Alembic (MigrationSettings) for the test database.
 export PATRAMIQ_DB_HOST="$PATRAMIQ_IT_DB_HOST" PATRAMIQ_DB_PORT="$PATRAMIQ_IT_DB_PORT"

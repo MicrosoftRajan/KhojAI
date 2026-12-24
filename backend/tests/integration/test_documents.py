@@ -280,6 +280,14 @@ def test_no_route_serves_file_contents(api: Api) -> None:
         ("GET", "/api/v1/documents"),
         ("GET", "/api/v1/documents/{document_id}"),
         ("DELETE", "/api/v1/documents/{document_id}"),
+        # Extracted text and job state only, never the file.
+        ("POST", "/api/v1/documents/{document_id}/process"),
+        ("GET", "/api/v1/documents/{document_id}/processing"),
+        ("POST", "/api/v1/documents/{document_id}/processing/cancel"),
+        ("GET", "/api/v1/documents/{document_id}/pages"),
+        ("GET", "/api/v1/documents/{document_id}/pages/{number}"),
+        ("GET", "/api/v1/documents/{document_id}/index"),
+        ("POST", "/api/v1/documents/{document_id}/index"),
     }
     for ops in paths.values():
         for op in ops.values():

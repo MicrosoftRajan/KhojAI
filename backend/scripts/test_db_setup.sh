@@ -11,12 +11,13 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DB="patramiq_test"
 COMPOSE=(docker compose -f "$ROOT/infrastructure/docker-compose.yml")
 
-# Processing roles (idempotent; volumes created before migration 0005 lack them).
+# Service roles (idempotent; volumes created before migrations 0005 and 0006 lack them).
 "${COMPOSE[@]}" exec -T -u postgres postgres sh /docker-entrypoint-initdb.d/20-processing-roles.sh
+"${COMPOSE[@]}" exec -T -u postgres postgres sh /docker-entrypoint-initdb.d/30-indexer-role.sh
 
 "${COMPOSE[@]}" exec -T -u postgres postgres psql -v ON_ERROR_STOP=1 -U postgres -d postgres <<SQL
 -- Lets the tests act as the login-less roles. No extra power: the migrator owns the schema.
-GRANT patramiq_worker, patramiq_broker TO patramiq_migrator WITH INHERIT FALSE, SET TRUE;
+GRANT patramiq_worker, patramiq_broker, patramiq_indexer TO patramiq_migrator WITH INHERIT FALSE, SET TRUE;
 DROP DATABASE IF EXISTS ${DB} WITH (FORCE);
 CREATE DATABASE ${DB} OWNER patramiq_migrator;
 REVOKE ALL ON DATABASE ${DB} FROM PUBLIC;

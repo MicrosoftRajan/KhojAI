@@ -40,9 +40,12 @@ The API is bound to `127.0.0.1:8000`. Postgres and Qdrant publish no host ports 
 # apply migrations (only the one-shot `migrate` service gets the migrator credential)
 docker compose -f infrastructure/docker-compose.yml run --rm migrate
 
-# databases created before migration 0005 only: create the processing roles once, first
+# databases created before migration 0005 (first script) or 0006 (second script) only: create
+# the service roles once, before migrating
 docker compose -f infrastructure/docker-compose.yml exec -u postgres postgres \
   sh /docker-entrypoint-initdb.d/20-processing-roles.sh
+docker compose -f infrastructure/docker-compose.yml exec -u postgres postgres \
+  sh /docker-entrypoint-initdb.d/30-indexer-role.sh
 
 # integration suite: needs the test overlay (publishes Postgres on 127.0.0.1:55432)
 docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.test.yml up -d --build --wait
@@ -50,9 +53,23 @@ docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-com
 #   docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.test.yml run --rm migrate
 bash backend/scripts/run_integration_tests.sh
 
-# PDF probe isolation: attacks the real containers in its own compose project (needs internet)
+# isolation of every document service, Qdrant credentials and Postgres log hygiene: attacks the real containers
+# in their own compose project (needs internet)
 bash backend/scripts/run_sandbox_tests.sh
 ```
+
+### Qdrant credentials
+
+| Secret file | Purpose | Who gets it |
+|---|---|---|
+| `patramiq_qdrant_api_key` | Full admin | Qdrant itself and one-shot operations commands |
+| `patramiq_qdrant_jwt_secret` | Signs scoped tokens | Qdrant itself and whoever mints tokens |
+| `patramiq_qdrant_api_token` | Read-only, one collection, 90 days | The API (mounted as `patramiq_qdrant_api_key`) |
+| `patramiq_qdrant_indexer_token` | Read-write points, one collection, 90 days | The indexer (mounted as `patramiq_qdrant_api_key`) |
+
+**Existing checkouts:** run `bash backend/scripts/dev_bootstrap.sh` once before the next `up`. It adds the missing files and keeps your other secrets.
+
+**Renewal:** `dev_bootstrap.sh` renews the token in its last 7 days. Restart the `api` and `indexer` containers afterwards; an expired token makes `/health/ready` report Qdrant as unavailable. For other environments, use `python3 backend/scripts/mint_qdrant_token.py --help`. Replacing the JWT secret invalidates every token at once.
 
 ## Documents (Phase 3)
 PDF upload and management. The API rules are in [docs/auth-contract.md §4](docs/auth-contract.md); also see [docs/document-lifecycle.md](docs/document-lifecycle.md) and [docs/storage-security.md](docs/storage-security.md).
@@ -66,6 +83,26 @@ curl -X POST "http://localhost:8000/api/v1/documents/upload?workspace_id=$WS" \
 
 Uploaded files go to the `doc_storage` Docker volume (never served). To reconcile storage with the database and apply retention (dry run first), run `docker compose -f infrastructure/docker-compose.yml run --rm reconcile [--apply]`.
 
+## Processing (Phase 4)
+Extracts the text and tables of an uploaded document, page by page. See [docs/processing.md](docs/processing.md).
+
+```bash
+docker compose -f infrastructure/docker-compose.yml --profile processing up -d --build
+curl -X POST http://localhost:8000/api/v1/documents/$DOC/process -H "Authorization: Bearer $TOKEN"
+```
+
+**The worker uses a fixture provider: its text is made up, not read from your document.** The Patram adapter does not exist yet.
+
+## Indexing (Phase 5)
+Cuts extracted text into chunks and stores their vectors in Qdrant. It starts by itself after an extraction. Setup and operations: [docs/indexing.md](docs/indexing.md). Measuring quality: [docs/evaluation.md](docs/evaluation.md).
+
+```bash
+docker compose -f infrastructure/docker-compose.yml --profile processing --profile indexing up -d --build
+curl http://localhost:8000/api/v1/documents/$DOC/index -H "Authorization: Bearer $TOKEN"
+```
+
+There is no search or question answering yet.
+
 ## Authentication contract
 Frontend and client rules (token storage, CSRF headers, single-flight refresh, error codes, throttles, native clients): see [docs/auth-contract.md](docs/auth-contract.md).
 
@@ -73,7 +110,7 @@ Frontend and client rules (token storage, CSRF headers, single-flight refresh, e
 
 All settings use the `PATRAMIQ_` environment-variable prefix; see [backend/.env.example](backend/.env.example). Secrets are read from files under `/run/secrets/` named after the variable in lower case, for example `patramiq_db_password`. Never commit `.env` files or secrets.
 
-In `staging` and `prod`, the service refuses to start with insecure settings. That includes TLS verification disabled, a missing Qdrant API key, wildcard CORS or hosts, API docs exposed, or a superuser database role.
+In `staging` and `prod`, the service refuses to start with insecure settings. That includes TLS verification disabled, a missing Qdrant credential or one with more than read access to named collections, wildcard CORS or hosts, API docs exposed, or a superuser database role.
 
 ## Dependencies
 
@@ -81,7 +118,8 @@ In `staging` and `prod`, the service refuses to start with insecure settings. Th
 
 ```bash
 cd backend && uv lock && uv export --format requirements-txt --no-dev --no-emit-project -o requirements.txt
+uv export --format requirements-txt --only-group embedder --no-emit-project -o requirements-embedder.txt
 ```
 
-CI fails if `requirements.txt` and `uv.lock` disagree.
+CI fails if either file and `uv.lock` disagree.
 # KhojAI

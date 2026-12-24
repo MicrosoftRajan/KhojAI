@@ -39,7 +39,32 @@ def _b64decode(value: str) -> bytes:
     return base64.urlsafe_b64decode(padded.encode())
 
 
-class Settings(BaseSettings):
+def is_scoped_token(value: str, wanted: Literal["r", "rw"]) -> bool:
+    """True for a Qdrant token that grants only ``wanted`` access to named collections.
+    The signature is Qdrant's to check; this catches a deployment that hands out too much."""
+    parts = value.split(".")
+    if len(parts) != 3:
+        return False
+    try:
+        claims = json.loads(_b64decode(parts[1]))
+    except ValueError:  # includes binascii, Unicode and JSON errors
+        return False
+    access = claims.get("access") if isinstance(claims, dict) else None
+    return (
+        isinstance(access, list)
+        and bool(access)
+        and isinstance(claims.get("exp"), int)
+        and all(
+            isinstance(a, dict) and a.get("access") == wanted and bool(a.get("collection"))
+            for a in access
+        )
+    )
+
+
+class ServiceSettings(BaseSettings):
+    """What every service needs: environment, logging and its own database role. A worker loads a
+    subclass of this, so it never asks for the API's signing keys or tokens."""
+
     model_config = SettingsConfigDict(
         env_prefix="PATRAMIQ_",
         env_file=None,  # .env loading is opt-in via the process environment / compose
@@ -49,18 +74,8 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,  # validation errors must never echo secret values
     )
 
-    # --- General ---
     env: Environment = "dev"
-    app_name: str = "PatramIQ"
-    api_prefix: str = "/api/v1"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
-    expose_docs: bool = False
-
-    # --- HTTP hardening ---
-    # Also the allowlist for the Origin check on cookie-authenticated endpoints (CSRF).
-    cors_allowed_origins: list[str] = Field(default_factory=list)
-    trusted_hosts: list[str] = Field(default_factory=lambda: ["localhost", "127.0.0.1"])
-    max_request_body_bytes: int = Field(default=1_048_576, gt=0)  # 1 MiB default for JSON APIs
 
     # --- PostgreSQL ---
     db_host: str = "localhost"
@@ -75,13 +90,72 @@ class Settings(BaseSettings):
     db_connect_timeout_s: float = Field(default=5.0, gt=0)
     db_statement_timeout_ms: int = Field(default=15_000, gt=0)
 
-    # --- Qdrant ---
+    @property
+    def is_production_like(self) -> bool:
+        return self.env in ("staging", "prod")
+
+    def database_url(self) -> URL:
+        """Build the async SQLAlchemy URL; URL.create escapes credentials safely."""
+        return URL.create(
+            drivername="postgresql+asyncpg",
+            username=self.db_user,
+            password=self.db_password.get_secret_value() or None,
+            host=self.db_host,
+            port=self.db_port,
+            database=self.db_name,
+        )
+
+    def service_problems(self) -> list[str]:
+        """Insecure settings that no staging or production service may start with."""
+        problems: list[str] = []
+        if self.db_ssl_mode != "verify-full":
+            problems.append("db_ssl_mode must be verify-full")
+        if self.db_ssl_root_cert is None:
+            problems.append("db_ssl_root_cert is required")
+        if not self.db_password.get_secret_value():
+            problems.append("db_password is required")
+        if self.db_user in ("postgres", "root", "patramiq_migrator"):
+            problems.append("db_user must be the least-privilege application role")
+        if self.log_level == "DEBUG":
+            problems.append("log_level must not be DEBUG")
+        return problems
+
+
+class QdrantSettings(ServiceSettings):  # not BaseSettings: that would reset model_config
+    """For the services that talk to Qdrant, each with its own collection-scoped token."""
+
     qdrant_url: str = "http://localhost:6333"
+    # Minted by scripts/mint_qdrant_token.py. Qdrant's admin key is refused in staging/prod.
     qdrant_api_key: SecretStr | None = None
     qdrant_timeout_s: int = Field(default=5, gt=0)
     # Plain HTTP to Qdrant is allowed outside dev only on an isolated internal network,
     # and only when explicitly acknowledged.
     qdrant_allow_insecure_transport: bool = False
+
+    def qdrant_problems(self, access: Literal["r", "rw"]) -> list[str]:
+        problems = []
+        key = self.qdrant_api_key.get_secret_value() if self.qdrant_api_key else ""
+        if not key:
+            problems.append("qdrant_api_key is required")
+        elif not is_scoped_token(key, access):
+            kind = "read-only" if access == "r" else "read-write"
+            problems.append(f"qdrant_api_key must be a {kind} collection token, not an admin key")
+        if self.qdrant_url.startswith("http://") and not self.qdrant_allow_insecure_transport:
+            problems.append("qdrant_url must use https (or acknowledge an isolated network)")
+        return problems
+
+
+class Settings(QdrantSettings):
+    # --- General ---
+    app_name: str = "PatramIQ"
+    api_prefix: str = "/api/v1"
+    expose_docs: bool = False
+
+    # --- HTTP hardening ---
+    # Also the allowlist for the Origin check on cookie-authenticated endpoints (CSRF).
+    cors_allowed_origins: list[str] = Field(default_factory=list)
+    trusted_hosts: list[str] = Field(default_factory=lambda: ["localhost", "127.0.0.1"])
+    max_request_body_bytes: int = Field(default=1_048_576, gt=0)  # 1 MiB default for JSON APIs
 
     # --- Health checks ---
     readiness_timeout_s: float = Field(default=3.0, gt=0)
@@ -143,13 +217,14 @@ class Settings(BaseSettings):
     pdf_probe_memory_mb: int = Field(default=256, ge=128, le=4096)
     pdf_probe_cpu_s: int = Field(default=10, ge=1, le=120)
 
+    # --- Processing (Phase 4) ---
+    process_max_per_hour: int = Field(default=20, ge=1)  # requests per user
+    index_max_per_hour: int = Field(default=20, ge=1)  # requests per user
+    process_max_pages_per_day: int = Field(default=1000, ge=1)  # per workspace
+
     _jwt_keyring: dict[str, bytes] = PrivateAttr(default_factory=dict)
     _active_kid: str = PrivateAttr(default="")
     _identifier_key: bytes = PrivateAttr(default=b"")
-
-    @property
-    def is_production_like(self) -> bool:
-        return self.env in ("staging", "prod")
 
     @property
     def jwt_keyring(self) -> dict[str, bytes]:
@@ -162,17 +237,6 @@ class Settings(BaseSettings):
     @property
     def identifier_key(self) -> bytes:
         return self._identifier_key
-
-    def database_url(self) -> URL:
-        """Build the async SQLAlchemy URL; URL.create escapes credentials safely."""
-        return URL.create(
-            drivername="postgresql+asyncpg",
-            username=self.db_user,
-            password=self.db_password.get_secret_value() or None,
-            host=self.db_host,
-            port=self.db_port,
-            database=self.db_name,
-        )
 
     @model_validator(mode="after")
     def _load_crypto_material(self) -> Settings:
@@ -234,20 +298,8 @@ class Settings(BaseSettings):
             problems.append("cors_allowed_origins must use https")
         if not self.trusted_hosts or "*" in self.trusted_hosts:
             problems.append("trusted_hosts must be an explicit allowlist")
-        if self.db_ssl_mode != "verify-full":
-            problems.append("db_ssl_mode must be verify-full")
-        if self.db_ssl_root_cert is None:
-            problems.append("db_ssl_root_cert is required")
-        if not self.db_password.get_secret_value():
-            problems.append("db_password is required")
-        if self.db_user in ("postgres", "root", "patramiq_migrator"):
-            problems.append("db_user must be the least-privilege application role")
-        if self.qdrant_api_key is None or not self.qdrant_api_key.get_secret_value():
-            problems.append("qdrant_api_key is required")
-        if self.qdrant_url.startswith("http://") and not self.qdrant_allow_insecure_transport:
-            problems.append("qdrant_url must use https (or acknowledge an isolated network)")
-        if self.log_level == "DEBUG":
-            problems.append("log_level must not be DEBUG")
+        problems += self.service_problems()
+        problems += self.qdrant_problems("r")
         if not self._jwt_keyring:
             problems.append("jwt_signing_keys is required")
         if not self._identifier_key:

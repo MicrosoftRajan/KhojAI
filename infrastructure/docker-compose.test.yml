@@ -11,5 +11,23 @@ services:
       - "127.0.0.1:55432:5432"
     networks: [data, test_access]
 
+  # Disposable: integration tests create and drop collections here, never in `qdrant`.
+  qdrant-test:
+    image: qdrant/qdrant:v1.21.0-unprivileged@sha256:fb311b3c104360680119824dd722ba596c89a9bea94abb05bbad6f00aaa261da
+    entrypoint: ["/bin/sh", "/opt/patramiq/start.sh"]
+    environment:
+      QDRANT__TELEMETRY_DISABLED: "true"
+      QDRANT__STORAGE__STORAGE_PATH: /tmp/storage
+      QDRANT__STORAGE__SNAPSHOTS_PATH: /tmp/snapshots
+    secrets: [patramiq_qdrant_api_key, patramiq_qdrant_jwt_secret]
+    volumes:
+      - ./docker/qdrant/start.sh:/opt/patramiq/start.sh:ro
+    tmpfs: ["/tmp:size=512m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:56333:6333"
+    networks: [test_access]
+
 networks:
   test_access: {}

@@ -5,6 +5,8 @@
 !alembic.ini
 !scripts/purge_auth_events.py
 !scripts/reconcile_storage.py
+!scripts/manage_index.py
 !requirements.txt
+!requirements-embedder.txt
 **/__pycache__/
 **/*.py[cod]

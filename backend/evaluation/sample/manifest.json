@@ -1,0 +1,10 @@
+{
+  "name": "sample",
+  "version": "1",
+  "description": "Small synthetic sample, written by an AI model and not checked by people. It shows that the tool works; it cannot rank models.",
+  "human_reviewed": false,
+  "sha256": {
+    "documents.jsonl": "1fab0243ed56c799bfa157fd7a737ea32e3bdb066bbbfe6458d1df3d0015f01c",
+    "queries.jsonl": "7124e2cb8f2ad5666b311eb9577876b9378c9554e135edf70334a434551480df"
+  }
+}

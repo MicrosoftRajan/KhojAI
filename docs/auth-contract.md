@@ -112,7 +112,37 @@ All document routes require `Authorization: Bearer`. Authorization comes from yo
 - `status` (`uploaded` in Phase 3);
 - `created_at`, `updated_at`.
 
-No storage paths or keys are ever returned, and **there is no download endpoint** in Phase 3.
+No storage paths or keys are ever returned, and **there is no download endpoint**.
+
+### Processing
+
+The same rules apply: 404 for non-members, 403 for viewers who write.
+
+| Method & path | Role | Success | Notable errors |
+|---|---|---|---|
+| `POST /documents/{id}/process?force=false` | editor, owner | **202** `ProcessingOut`; the active job if there is one | 409 `already_processed` (use `force=true`), 429 (20 requests/hour/user; 1,000 pages/day/workspace) |
+| `GET /documents/{id}/processing` | any member | **200** `ProcessingOut` | – |
+| `POST /documents/{id}/processing/cancel` | editor, owner | **202** `ProcessingOut` | 409 `nothing_to_cancel` |
+| `GET /documents/{id}/pages?after=0&limit≤50` | any member | **200** `{items, next_after}` | 409 `not_processed` |
+| `GET /documents/{id}/pages/{number}` | any member | **200** page with `elements` in reading order | 409 `not_processed`, 404 |
+
+- `ProcessingOut.status`: `not_started`, `queued`, `processing`, `completed`, `failed`, `cancelled`. `next_attempt_at` is set while a failed attempt waits to be repeated.
+- Pages come from the last **completed** extraction, also while a newer one runs or after it failed.
+- A page may carry `warnings`: `substituted_fonts`, `unreadable_images`, `tables_as_text`. Show them: its text may be incomplete.
+- `text` and `data` are untrusted document content. **Render them as text, never as HTML.**
+
+### Search index
+
+Indexing starts by itself when an extraction completes. The same rules apply: 404 for non-members, 403 for viewers who write.
+
+| Method & path | Role | Success | Notable errors |
+|---|---|---|---|
+| `GET /documents/{id}/index` | any member | **200** `IndexOut` | – |
+| `POST /documents/{id}/index` | editor, owner | **202** `IndexOut`; the active job if there is one | 409 `not_processed`, 429 (20 requests/hour/user), 503 `indexing_unavailable` |
+
+- `IndexOut.status` has the same values as `ProcessingOut.status`. `completed` means the document can be found.
+- `skipped_count` above 0: some malformed tables or charts are not in the index.
+- There is no search endpoint yet, and no endpoint returns chunks or vectors.
 
 Browser example:
 

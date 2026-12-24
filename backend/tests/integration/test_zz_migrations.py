@@ -65,7 +65,27 @@ def test_downgrade_refuses_to_destroy_extracted_content() -> None:
     )
     result = _alembic("downgrade", "0004")
     assert result.returncode != 0 and "refusing to downgrade" in result.stderr
-    assert "0005 (head)" in _alembic("current").stdout
+    # 0006 had nothing to protect and stepped down; 0005 refused.
+    assert _alembic("current").stdout.startswith("0005")
+    result = _alembic("upgrade", "head")
+    assert result.returncode == 0, result.stderr[-2000:]
+
+
+def test_downgrade_refuses_to_orphan_vectors() -> None:
+    _require_config()
+    _admin(
+        "INSERT INTO embedding_spaces (id, slug, provider, model_id, model_revision, dimension, "
+        "encoding_version, collection) "
+        "VALUES (md5('z')::uuid, 'z', 'fake', 'm', 'r', 2, 'v1', 'z')",
+        "INSERT INTO embedding_jobs (id, document_id, workspace_id, space_id, operation) "
+        "VALUES (md5('z')::uuid, md5('z')::uuid, md5('z')::uuid, md5('z')::uuid, 'purge')",
+    )
+    result = _alembic("downgrade", "0005")
+    assert result.returncode != 0 and "refusing to downgrade" in result.stderr
+    # 0007 had nothing to protect and stepped down; 0006 refused.
+    assert _alembic("current").stdout.startswith("0006")
+    result = _alembic("upgrade", "head")
+    assert result.returncode == 0, result.stderr[-2000:]
 
 
 def test_downgrade_and_upgrade_round_trip() -> None:
@@ -75,7 +95,7 @@ def test_downgrade_and_upgrade_round_trip() -> None:
         result = _alembic(*step)
         assert result.returncode == 0, result.stderr[-2000:]
     current = _alembic("current")
-    assert "0005 (head)" in current.stdout
+    assert "0007 (head)" in current.stdout
 
 
 def test_models_match_migrations() -> None:

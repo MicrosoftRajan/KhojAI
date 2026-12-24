@@ -45,8 +45,12 @@ class MigrationSettings(BaseSettings):
     # Document processing roles (created by initdb/20-processing-roles.sh, not by Alembic).
     worker_db_role: str = "patramiq_worker"
     broker_db_role: str = "patramiq_broker"
+    # Chunking and vector indexing (created by initdb/30-indexer-role.sh).
+    indexer_db_role: str = "patramiq_indexer"
 
-    @field_validator("app_db_role", "migrator_db_user", "worker_db_role", "broker_db_role")
+    @field_validator(
+        "app_db_role", "migrator_db_user", "worker_db_role", "broker_db_role", "indexer_db_role"
+    )
     @classmethod
     def _valid_identifier(cls, v: str) -> str:
         # Interpolated into GRANT statements as an identifier: strict allowlist.

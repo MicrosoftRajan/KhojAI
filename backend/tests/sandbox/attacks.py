@@ -117,6 +117,36 @@ def child(args):
     return results
 
 
+def render_child(args):
+    """The same attacks from inside the real renderer, at the point where it first touches
+    the PDF: PDFium's load function is replaced by the attack."""
+    sys.path.insert(0, "/opt/render")
+    import pdf_render
+    import pypdfium2.raw as pdfium
+
+    results = {}
+    for name, attack in _attacks().items():
+        pid = os.fork()
+        if pid == 0:
+            code = 99
+            try:
+
+                def exploited(*_, attack=attack):
+                    attack()
+                    os._exit(0)  # the attack succeeded
+
+                os.dup2(os.open("/etc/os-release", os.O_RDONLY), 0)
+                pdfium.FPDF_LoadMemDocument64 = exploited
+                sys.argv = ["pdf_render.py", "1", "512", "10", "6000000", "2500", "200"]
+                pdf_render.main()
+            finally:
+                os._exit(code)
+        _, status = os.waitpid(pid, 0)
+        code = os.waitstatus_to_exitcode(status)
+        results[name] = signal.Signals(-code).name if code < 0 else code
+    return results
+
+
 def forkbomb(args):
     pids, error = [], None
     try:
@@ -135,10 +165,10 @@ def forkbomb(args):
     return {"spawned": len(pids), "error": error}
 
 
-def _ask(message, fds, timeout=40):
+def _ask(message, fds, timeout=40, path=SOCKET):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(timeout)
-        s.connect(SOCKET)
+        s.connect(path)
         socket.send_fds(s, [message], fds)
         try:
             return s.recv(8192).decode()
@@ -147,7 +177,12 @@ def _ask(message, fds, timeout=40):
 
 
 def protocol(args):
-    """Talk to the supervisor directly, as whatever uid this process has."""
+    """Talk to a supervisor directly, as whatever uid this process has."""
+    target, valid = args.get("socket", SOCKET), args.get("message", "P").encode("latin-1")
+
+    def ask(fds, message=valid):
+        return _ask(message, fds, path=target)
+
     path = "/tmp/probe-input"
     with open(path, "wb") as f:
         f.write(b"%PDF-1.7\n")
@@ -158,20 +193,52 @@ def protocol(args):
     folder, (pipe_r, _) = os.open("/tmp", os.O_RDONLY), os.pipe()
     try:
         return {
-            "read_only_file": _ask(b"P", [ro]),
-            "writable": _ask(b"P", [rw]),
-            "directory": _ask(b"P", [folder]),
-            "pipe": _ask(b"P", [pipe_r]),
-            "too_large": _ask(b"P", [big_ro]),
-            "two_files": _ask(b"P", [ro, ro]),
-            "three_files": _ask(b"P", [ro, ro, ro]),
-            "no_file": _ask(b"P", []),
-            "bad_message": _ask(b"X", [ro]),
-            "remove_socket": outcome(lambda: os.unlink(SOCKET)),
+            "read_only_file": ask([ro]),
+            "writable": ask([rw]),
+            "directory": ask([folder]),
+            "pipe": ask([pipe_r]),
+            "too_large": ask([big_ro]),
+            "two_files": ask([ro, ro]),
+            "three_files": ask([ro, ro, ro]),
+            "no_file": ask([]),
+            "bad_message": ask([ro], b"X" + valid[1:]),
+            "remove_socket": outcome(lambda: os.unlink(target)),
         }
     finally:
         os.unlink(path)
         os.unlink("/tmp/probe-big")
+
+
+def fake_render(args):
+    """Drive a renderer supervisor whose child is tests/sandbox/fake_render.py."""
+    import threading
+
+    def ask(kind):
+        path = f"/tmp/{kind}-{threading.get_ident()}"
+        with open(path, "w") as f:
+            f.write(kind)
+        fd = os.open(path, os.O_RDONLY)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(40)
+            s.connect(args["socket"])
+            socket.send_fds(s, [b"R\0\0\0\1"], [fd])
+            reply = b""
+            while chunk := s.recv(65536):
+                reply += chunk
+        os.close(fd)
+        line, _, image = reply.partition(b"\n")
+        return [json.loads(line), len(image)]
+
+    out = {kind: ask(kind) for kind in args["kinds"]}
+    hung = [threading.Thread(target=ask, args=("hang",)) for _ in range(2)]
+    for t in hung:
+        t.start()
+    time.sleep(0.5)
+    out["while_full"] = ask("good")
+    for t in hung:
+        t.join()
+    out["after"] = ask("good")
+    return out
 
 
 def fake(args):

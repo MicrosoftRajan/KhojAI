@@ -43,6 +43,8 @@ def _env_int(name: str, default: int, low: int, high: int) -> int:
 
 
 class Supervisor:
+    name = "pdf probe"
+
     def __init__(self) -> None:
         self.socket_path = os.environ.get("PROBE_SOCKET", "/run/patramiq-probe/probe.sock")
         self.client_uid = _env_int("PROBE_CLIENT_UID", 10001, 1, 2**31 - 1)
@@ -66,7 +68,7 @@ class Supervisor:
         # The directory is setgid to the API's group; everyone else gets nothing.
         os.chmod(self.socket_path, 0o660)  # nosec B103
         server.listen(16)
-        print("pdf probe ready", flush=True)
+        print(f"{self.name} ready", flush=True)
         while True:
             conn, _ = server.accept()
             if not self._connections.acquire(blocking=False):

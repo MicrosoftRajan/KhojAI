@@ -22,6 +22,8 @@ from app.db.models import WorkspaceRole
 from app.dependencies import DbSessionDep, SettingsDep
 from app.services.auth.service import AuthService, Principal
 from app.services.documents.service import DocumentService
+from app.services.indexing.service import IndexingService
+from app.services.processing.service import ProcessingService
 from app.services.workspaces.service import WorkspaceContext, WorkspaceService
 
 CSRF_HEADER = "X-PatramIQ-CSRF"
@@ -87,6 +89,22 @@ def get_document_service(request: Request) -> DocumentService:
 
 
 DocumentServiceDep = Annotated[DocumentService, Depends(get_document_service)]
+
+
+def get_processing_service(request: Request) -> ProcessingService:
+    service: ProcessingService = request.app.state.processing_service
+    return service
+
+
+ProcessingServiceDep = Annotated[ProcessingService, Depends(get_processing_service)]
+
+
+def get_indexing_service(request: Request) -> IndexingService:
+    service: IndexingService = request.app.state.indexing_service
+    return service
+
+
+IndexingServiceDep = Annotated[IndexingService, Depends(get_indexing_service)]
 
 
 def request_ip_hmac(request: Request, settings: SettingsDep) -> bytes:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Literal
 
 from sqlalchemy import func, insert, select, text, update
@@ -24,6 +25,7 @@ from app.db.models import (
     ElementKind,
     JobStatus,
     PageStatus,
+    PageWarning,
     ProcessingJob,
 )
 
@@ -63,6 +65,7 @@ class PageData:
     input_tokens: int | None = None
     output_tokens: int | None = None
     error_code: str | None = None
+    warnings: Sequence[PageWarning] = ()
 
 
 # ---------------------------------------------------------------- API (app role) ------
@@ -105,6 +108,85 @@ async def enqueue(
         await session.execute(select(ProcessingJob).where(ProcessingJob.id == job_id))
     ).scalar_one()
     return job, True
+
+
+async def pages_requested_since(
+    session: AsyncSession, workspace_id: uuid.UUID, since: datetime
+) -> tuple[int, datetime | None]:
+    """Pages of every job queued in the workspace, cancelled and deleted ones included."""
+    row = (
+        await session.execute(
+            select(
+                func.coalesce(func.sum(Document.page_count), 0), func.min(ProcessingJob.created_at)
+            )
+            .join(Document, Document.id == ProcessingJob.document_id)
+            .where(ProcessingJob.workspace_id == workspace_id, ProcessingJob.created_at > since)
+        )
+    ).one()
+    return int(row[0]), row[1]
+
+
+@dataclass(frozen=True)
+class Progress:
+    done: int = 0
+    failed: int = 0
+    unreadable: int = 0
+    with_warnings: int = 0
+
+
+async def latest_job(
+    session: AsyncSession, document_id: uuid.UUID, status: JobStatus | None = None
+) -> ProcessingJob | None:
+    stmt = select(ProcessingJob).where(ProcessingJob.document_id == document_id)
+    if status is not None:
+        stmt = stmt.where(ProcessingJob.status == status)
+    stmt = stmt.order_by(ProcessingJob.created_at.desc(), ProcessingJob.id.desc()).limit(1)
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def progress(session: AsyncSession, job_id: uuid.UUID) -> Progress:
+    status = DocumentPage.status
+    row = await session.execute(
+        select(
+            func.count().filter(status != PageStatus.FAILED),
+            func.count().filter(status == PageStatus.FAILED),
+            func.count().filter(status == PageStatus.UNREADABLE),
+            func.count().filter(func.cardinality(DocumentPage.warnings) > 0),
+        ).where(DocumentPage.job_id == job_id)
+    )
+    return Progress(*row.one())
+
+
+async def list_pages(
+    session: AsyncSession, job_id: uuid.UUID, after: int, limit: int
+) -> Sequence[DocumentPage]:
+    rows = await session.execute(
+        select(DocumentPage)
+        .where(DocumentPage.job_id == job_id, DocumentPage.page_number > after)
+        .order_by(DocumentPage.page_number)
+        .limit(limit)
+    )
+    return rows.scalars().all()
+
+
+async def page_with_elements(
+    session: AsyncSession, job_id: uuid.UUID, number: int
+) -> tuple[DocumentPage, Sequence[DocumentElement]] | None:
+    page = (
+        await session.execute(
+            select(DocumentPage).where(
+                DocumentPage.job_id == job_id, DocumentPage.page_number == number
+            )
+        )
+    ).scalar_one_or_none()
+    if page is None:
+        return None
+    elements = await session.execute(
+        select(DocumentElement)
+        .where(DocumentElement.page_id == page.id)
+        .order_by(DocumentElement.position)
+    )
+    return page, elements.scalars().all()
 
 
 async def cancel(session: AsyncSession, document_id: uuid.UUID) -> uuid.UUID | None:
@@ -187,6 +269,7 @@ async def save_page(session: AsyncSession, job: ClaimedJob, page: PageData) -> b
         "input_tokens": page.input_tokens,
         "output_tokens": page.output_tokens,
         "error_code": page.error_code,
+        "warnings": [w.value for w in page.warnings],
     }
     try:
         # Not an upsert: Postgres checks the UPDATE policy on the conflicting row first, which
