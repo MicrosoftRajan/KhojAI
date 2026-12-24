@@ -1,6 +1,6 @@
 # Indexing (Phase 5)
 
-**Status:** works from upload to vectors, in tests with a tiny stand-in model. **Not measured yet:** quality, speed and memory with the real E5 model. Until Phase 4 has a real extraction provider, the indexed text is made up.
+**Status:** works from upload to vectors, in tests with a tiny stand-in model. **Not measured yet:** quality with the real E5 model. Until Phase 4 has a real extraction provider, the indexed text is made up.
 
 ```
  extraction completed ──(database trigger)──► embedding_jobs
@@ -73,11 +73,12 @@ $C --profile processing --profile indexing up -d --build
 
 **Changing the model:** `create`, run an indexer for the new model, `backfill`, evaluate, `activate`. The old space goes back to `building` and stays complete, so activating it again is the rollback.
 
-**Tokens name a collection.** Before switching, mint tokens for the new one (`backend/scripts/mint_qdrant_token.py`): `r` for the API, `rw` for the indexer. An indexer works only on spaces of its own model.
+**Tokens name a collection.** Before switching, mint tokens for the new one (`backend/scripts/mint_qdrant_token.py`): `r` for the API, `rw` for the indexer. The API also needs the new `PATRAMIQ_EMBEDDING_MODEL`; until it restarts, questions get a 503. An indexer works only on spaces of its own model.
 
 ## Limits
 
-- **Memory:** the embedder may use 1.5 GB. That is an estimate for E5 small, not a measurement.
+- **Memory:** the embedder may use 1.5 GB. With E5 small it used 0.9 GB after batches of 16 texts of 414 tokens. The largest possible batch, 16 x 512, was not measured.
+- **Speed:** such a batch took 2.1 s (median) on 2 CPUs of the development Mac.
 - A document may have 10,000 chunks. An embedding request may hold 16 texts.
 - The indexer's Qdrant token covers the whole collection. A compromised indexer could damage other workspaces' vectors, but not read text from Qdrant.
 - Vectors can reveal something about their text. Encrypt the Qdrant volume in production.

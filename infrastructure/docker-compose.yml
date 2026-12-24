@@ -3,7 +3,7 @@
 #
 # Network layout:
 #   data  (internal: no internet egress)  postgres, qdrant, api
-#   edge                                   api only (egress for Anthropic/Patram in later phases)
+#   edge                                   api only (egress to Anthropic; excerpts of documents leave here)
 # Only the API publishes a port, bound to 127.0.0.1.
 
 name: patramiq
@@ -82,6 +82,7 @@ services:
       PATRAMIQ_CORS_ALLOWED_ORIGINS: '["http://localhost:3000"]'
       # Document storage: dedicated volume, never served; 0700, owned by uid 10001.
       PATRAMIQ_STORAGE_LOCAL_ROOT: /var/lib/patramiq/storage
+      PATRAMIQ_EMBEDDING_MODEL: me5-small # the same as for the embedder and the indexer
     secrets:
       - patramiq_db_password
       # A read-only token for the chunk collection, never Qdrant's admin key.
@@ -89,10 +90,12 @@ services:
         target: patramiq_qdrant_api_key
       - patramiq_jwt_signing_keys
       - patramiq_identifier_hash_key
+      - patramiq_anthropic_api_key # empty until you add a key; questions then get a 503
     volumes:
       - ./docker/certs/ca.crt:/etc/patramiq/ca.crt:ro
       - doc_storage:/var/lib/patramiq/storage
       - pdf_probe_socket:/run/patramiq-probe:ro
+      - embedder_socket:/run/patramiq-embed:ro # questions; empty while the embedder is off
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -446,6 +449,8 @@ secrets:
     file: ./secrets/patramiq_jwt_signing_keys
   patramiq_identifier_hash_key:
     file: ./secrets/patramiq_identifier_hash_key
+  patramiq_anthropic_api_key:
+    file: ./secrets/patramiq_anthropic_api_key
 
 networks:
   data:

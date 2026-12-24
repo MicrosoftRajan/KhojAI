@@ -37,6 +37,9 @@ SECURE_PROD: dict[str, Any] = {
     "qdrant_api_key": READ_TOKEN,
     "jwt_signing_keys": json.dumps({"k1": base64.urlsafe_b64encode(b"k" * 32).decode()}),
     "identifier_hash_key": "i" * 40,
+    "anthropic_api_key": "llm-key-canary",
+    "llm_real_documents_approved": True,
+    "ask_min_similarity": 0.8,
 }
 
 
@@ -56,6 +59,13 @@ def test_secure_prod_config_is_accepted() -> None:
         ({"db_password": ""}, "db_password"),
         ({"db_user": "postgres"}, "db_user"),
         ({"qdrant_api_key": None}, "qdrant_api_key"),
+        ({"embedding_provider": "fake"}, "embedding_provider"),
+        ({"embedding_model": "unknown"}, "catalog"),
+        ({"llm_provider": "fake"}, "llm_provider"),
+        ({"anthropic_api_key": None}, "anthropic_api_key"),
+        ({"anthropic_api_key": " "}, "anthropic_api_key"),
+        ({"llm_real_documents_approved": False}, "llm_real_documents_approved"),
+        ({"ask_min_similarity": None}, "ask_min_similarity"),
         ({"qdrant_url": "http://qdrant:6333"}, "qdrant_url"),
         ({"log_level": "DEBUG"}, "log_level"),
         ({"db_user": "patramiq_migrator"}, "db_user"),

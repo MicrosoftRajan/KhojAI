@@ -130,5 +130,5 @@ def configure_logging(level: str) -> None:
         lg.propagate = True
     logging.getLogger("uvicorn.access").disabled = True
     # Third-party HTTP clients can log full URLs/headers at DEBUG.
-    for noisy in ("httpx", "httpcore", "asyncio"):
+    for noisy in ("httpx", "httpx2", "httpcore", "httpcore2", "anthropic", "asyncio"):
         logging.getLogger(noisy).setLevel(max(logging.WARNING, root.level))

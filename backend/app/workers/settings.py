@@ -7,8 +7,7 @@ from typing import Literal, Self
 
 from pydantic import Field, model_validator
 
-from app.config import QdrantSettings, ServiceSettings
-from app.services.embeddings.catalog import CATALOG
+from app.config import EmbedderSettings, QdrantSettings, ServiceSettings
 
 
 class _WorkerBase(ServiceSettings):
@@ -55,28 +54,15 @@ class IngestionSettings(_WorkerBase):
         return []
 
 
-class IndexerSettings(_WorkerBase, QdrantSettings):
+class IndexerSettings(_WorkerBase, QdrantSettings, EmbedderSettings):
     db_user: str = "patramiq_indexer"
     qdrant_timeout_s: int = Field(default=10, gt=0, le=30)  # must stay far below the lease
-    # "fake" gives meaningless vectors: development and tests only.
-    embedding_provider: Literal["socket", "fake"] = "socket"
-    embedding_model: str = "me5-small"
-    embedder_socket: Path = Path("/run/patramiq-embed/embed.sock")
     tokenizer_path: Path = Path("/models") / "tokenizer.json"
     lease_s: int = Field(default=120, ge=60, le=600)
     poll_interval_s: float = Field(default=2.0, gt=0, le=60)
 
-    @model_validator(mode="after")
-    def _known_model(self) -> Self:
-        if self.embedding_model not in CATALOG:
-            raise ValueError("embedding_model is not in the catalog")
-        return self
-
     def _problems(self) -> list[str]:
-        problems = self.qdrant_problems("rw")
-        if self.embedding_provider == "fake":
-            problems.append("embedding_provider must be a real provider")
-        return problems
+        return self.qdrant_problems("rw") + self.embedder_problems()
 
 
 class IndexAdminSettings(QdrantSettings):

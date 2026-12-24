@@ -102,6 +102,7 @@ COPY --chown=root:root migrations ./migrations
 COPY --chown=root:root scripts/purge_auth_events.py ./scripts/purge_auth_events.py
 COPY --chown=root:root scripts/reconcile_storage.py ./scripts/reconcile_storage.py
 COPY --chown=root:root scripts/manage_index.py ./scripts/manage_index.py
+COPY --chown=root:root scripts/check_llm.py ./scripts/check_llm.py
 
 USER 10001:10001
 

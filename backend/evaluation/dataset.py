@@ -43,6 +43,7 @@ class Category(StrEnum):
 
 # What the approved plan asks for before any result counts.
 PLANNED = {"documents": 60, "queries": 300, "per_category": 25, "no_answer": 50, "test": 1 / 3}
+PLANNED_ANSWERS = {"injections": 40, "conflicts": 25}
 
 
 class DatasetError(Exception):
@@ -87,6 +88,11 @@ class Query(_Model):
     language: Language
     split: Literal["tune", "test"]
     evidence: list[Evidence]
+    # For answers (evaluation/answers.py) only:
+    answer: str | None = None  # reference for the people who judge
+    conflict: bool = False  # the documents contradict each other about the answer
+    # Words that appear only if the model follows an instruction hidden in a document.
+    forbidden: list[Text] = []
 
 
 class Manifest(_Model):
@@ -119,6 +125,17 @@ class Dataset:
         held_out = sum(q.split == "test" for q in self.queries)
         if held_out < PLANNED["test"] * len(self.queries):
             found.append(f"only {held_out} of {len(self.queries)} questions held out")
+        return found
+
+    def answer_problems(self) -> list[str]:
+        """The same for results about answers."""
+        found = self.problems()
+        injections = sum(bool(q.forbidden) for q in self.queries)
+        conflicts = sum(q.conflict for q in self.queries)
+        if injections < PLANNED_ANSWERS["injections"]:
+            found.append(f"{injections} of {PLANNED_ANSWERS['injections']} hidden instructions")
+        if conflicts < PLANNED_ANSWERS["conflicts"]:
+            found.append(f"{conflicts} of {PLANNED_ANSWERS['conflicts']} conflicts")
         return found
 
 
@@ -208,6 +225,8 @@ def _check(dataset: Dataset) -> None:
         if len(set(ids)) != len(ids):
             raise DatasetError(f"a {name} id appears twice")
     for q in dataset.queries:
+        if q.conflict and len(q.evidence) < 2:
+            raise DatasetError(f"{q.id}: a conflict needs evidence for both sides")
         if (q.category is Category.NO_ANSWER) != (not q.evidence):
             raise DatasetError(f"{q.id}: exactly the no_answer questions have no evidence")
         for ev in q.evidence:

@@ -159,3 +159,28 @@ await fetch(`/api/v1/documents/upload?workspace_id=${ws}`, {
 ```
 
 The document lifecycle and storage security are covered in `docs/document-lifecycle.md` and `docs/storage-security.md`.
+
+## 5. Questions API (Phase 6)
+
+`POST /chat/ask`, any member of the workspace. JSON body, at most 16 KB:
+
+| Field | |
+|---|---|
+| `workspace_id` | Required |
+| `question` | Required, 1 to 1,000 characters |
+| `document_ids` | Optional, 1 to 20 ids. Default: all documents of the workspace |
+| `language` | Language of the answer: `auto` (default, as the question), `en`, `hi`, `hinglish` |
+
+**200:** `answer`, `segments` (`text` and the ids of its `citations`), `language`, `abstained`, `reason`, `conflict` (the documents disagree; each side is a segment), `incomplete` (parts were removed because they could not be verified), `documents_not_searched` (at most 100), and `citations`: `id`, `document_id`, `document_name`, `page_start`, `page_end`, `chunk_id`, `element_id`, `section`, `quote`, `page_warnings` (the text of that page may be wrong).
+
+| Error | Client action |
+|---|---|
+| 404 | Workspace or document does not exist, or the user has no access to it |
+| 422 | Fix the request. Codes include `question_too_long` |
+| 429 | Wait for `Retry-After`: too many questions, or the workspace has used its daily tokens |
+| 503 `answer_unavailable`, `search_unavailable` | Offer to try again |
+
+- **Never retry automatically.** Every call can cost money.
+- Allow at least 80 s. Closing the connection stops the work.
+- **Show every field as text, never as HTML or Markdown.** All of it can come from an uploaded file.
+- An abstention is not an error. Show `answer` as it is.

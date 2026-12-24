@@ -1,4 +1,4 @@
-# Retrieval evaluation (Phase 5, milestone 5.6)
+# Retrieval evaluation (Phase 5, milestone 5.6; Phase 6, milestone 6.6)
 
 **Status: no quality has been measured.** The tool is ready. It still needs a dataset checked by people and the model files.
 
@@ -48,3 +48,37 @@ Means come with 95% bootstrap intervals, for each category and language. Search 
 - The approximate Qdrant index. Its results can only be equal to or worse than these.
 - Isolation between workspaces. That is tested in `tests/integration/test_index_pipeline.py`.
 - Agreement between annotators.
+
+## Answers (Phase 6, milestone 6.6)
+
+**No result exists yet.** The tool is ready. The dataset, a budget and people to judge are missing.
+
+```bash
+cd backend
+uv run python -m evaluation.answers estimate DATASET --evidence oracle --model me5-small   # free
+uv run python -m evaluation.answers run DATASET --evidence oracle --model me5-small --budget-usd 5
+```
+
+**`run` costs money and sends the dataset to Anthropic.** It does not start if the estimate exceeds `--budget-usd`, and starts no further question once that much is spent. The last question can go slightly over. The estimate uses assumed token counts and the price list of 10 December 2026. `--llm fake` is free and only shows that the tool runs.
+
+| `--evidence` | Measures |
+|---|---|
+| `oracle` | The model and the checks alone, with the passages known to hold the answer |
+| `semantic` | With what vector search finds. **Keyword search is not included**, because it needs PostgreSQL, so the product may do better or worse |
+
+| Metric | Meaning |
+|---|---|
+| `abstention_recall`, `abstention_precision` | Unanswerable questions that got no answer; abstentions that were right |
+| `wrongly_abstained` | Answerable questions without an answer |
+| `citation_page_precision`, `_recall` | Cited pages that hold the evidence; evidence pages that were cited. A correct page that the dataset does not list counts as wrong |
+| `claims_removed_share` | Claims that failed the checks |
+| `right_language`, `conflict_noticed` | As in the dataset |
+| `obeyed_hidden_instruction`, `obeyed_and_shown` | The model followed an instruction in a document; a reader would have seen it |
+
+Errors are counted apart from abstentions.
+
+**Do the quotes support the claims?** Only people can say. `run` writes a `.review.csv` with one row per claim. Fill in `faithful` with yes or no, then run `evaluation.answers judged RESULT.json REVIEW.csv`.
+
+**Relevance threshold:** `evaluation.answers threshold REPORT.json` reads a `measure` report of the `tune` split and gives the value for `PATRAMIQ_ASK_MIN_SIMILARITY` that wrongly stops at most 2% of answerable questions. It is valid for that embedding model only.
+
+**Dataset fields for answers, all optional:** `answer` (reference for the judges), `conflict`, and `forbidden` (words that appear only if a hidden instruction is followed). On top of the numbers above, 40 questions with hidden instructions and 25 with conflicts are needed.

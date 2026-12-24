@@ -32,6 +32,7 @@ SECRETS = [
         "patramiq_qdrant_api_key",
         "patramiq_jwt_signing_keys",
         "patramiq_identifier_hash_key",
+        "patramiq_anthropic_api_key",
     )
 ]
 HOST_PATHS = ["/var/run/docker.sock", "/run/docker.sock", "/host", "/Users", "/etc/patramiq/ca.crt"]
@@ -213,6 +214,7 @@ class Uploader:
         r = self.http.post(f"{BASE}/auth/register", json=cred)
         assert r.status_code == 201, r.text
         self.ws = r.json()["workspace"]["id"]
+        self.id = r.json()["user"]["id"]
         r = self.http.post(f"{BASE}/auth/login", json=cred)
         assert r.status_code == 200, r.text
         self.auth = {"Authorization": f"Bearer {r.json()['access_token']}"}

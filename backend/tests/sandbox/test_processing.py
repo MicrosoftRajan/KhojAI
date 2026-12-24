@@ -95,7 +95,7 @@ def test_worker_has_only_its_own_password_and_two_sockets() -> None:
 
 
 def test_api_has_no_processing_socket() -> None:
-    assert look("api")["sockets"] == ["patramiq-probe"]
+    assert look("api")["sockets"] == ["patramiq-embed", "patramiq-probe"]
 
 
 def test_broker_refuses_strangers_and_dead_tokens() -> None:

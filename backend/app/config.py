@@ -19,11 +19,13 @@ import re
 import secrets
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
 from pydantic import Field, PrivateAttr, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
+
+from app.services.embeddings.catalog import CATALOG
 
 _SECRETS_DIR = "/run/secrets"
 _KID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
@@ -145,7 +147,27 @@ class QdrantSettings(ServiceSettings):  # not BaseSettings: that would reset mod
         return problems
 
 
-class Settings(QdrantSettings):
+class EmbedderSettings(ServiceSettings):
+    """For the services that turn text into vectors. All must name the same model."""
+
+    # "fake" gives meaningless vectors: development and tests only.
+    embedding_provider: Literal["socket", "fake"] = "socket"
+    embedding_model: str = "me5-small"
+    embedder_socket: Path = Path("/run/patramiq-embed/embed.sock")
+
+    @model_validator(mode="after")
+    def _known_model(self) -> Self:
+        if self.embedding_model not in CATALOG:
+            raise ValueError("embedding_model is not in the catalog")
+        return self
+
+    def embedder_problems(self) -> list[str]:
+        if self.embedding_provider == "fake":
+            return ["embedding_provider must be a real provider"]
+        return []
+
+
+class Settings(QdrantSettings, EmbedderSettings):
     # --- General ---
     app_name: str = "PatramIQ"
     api_prefix: str = "/api/v1"
@@ -221,6 +243,31 @@ class Settings(QdrantSettings):
     process_max_per_hour: int = Field(default=20, ge=1)  # requests per user
     index_max_per_hour: int = Field(default=20, ge=1)  # requests per user
     process_max_pages_per_day: int = Field(default=1000, ge=1)  # per workspace
+
+    # --- Questions (Phase 6) ---
+    # Per try, of two. Must exceed the time of one indexing batch, which a question waits for:
+    # up to 2.4 s with me5-small on 2 CPUs (docs/rag.md).
+    query_embed_timeout_s: float = Field(default=5.0, gt=0, le=30)
+
+    # Cosine similarity below which the model is not asked. Only valid for one embedding model and
+    # set from evaluation data (docs/evaluation.md). None: not calibrated, refused in staging/prod.
+    ask_min_similarity: float | None = Field(default=None, ge=0, le=1)
+    ask_timeout_s: float = Field(default=75.0, gt=0, le=300)  # whole request
+    ask_max_per_hour: int = Field(default=30, ge=1)  # per user
+    ask_max_active: int = Field(default=2, ge=1)  # at the same time, per user
+    ask_max_tokens_per_day: int = Field(default=500_000, ge=1)  # per workspace, last 24 hours
+
+    # --- Language model ---
+    llm_provider: Literal["anthropic", "fake"] = "anthropic"  # "fake": development and tests only
+    llm_model: str = Field(default="claude-opus-5-6", pattern=r"^[a-z0-9.-]{1,64}$")
+    llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    llm_max_tokens: int = Field(default=8000, ge=1000, le=32_000)  # includes thinking
+    llm_timeout_s: float = Field(default=60.0, gt=0, le=300)  # per try, of two
+    llm_refusal_fallback: bool = True  # Anthropic may answer with another of its models
+    anthropic_api_key: SecretStr | None = None
+    # Excerpts of documents leave this system. Staging and production start only after somebody
+    # has decided that this is allowed for real documents.
+    llm_real_documents_approved: bool = False
 
     _jwt_keyring: dict[str, bytes] = PrivateAttr(default_factory=dict)
     _active_kid: str = PrivateAttr(default="")
@@ -300,6 +347,15 @@ class Settings(QdrantSettings):
             problems.append("trusted_hosts must be an explicit allowlist")
         problems += self.service_problems()
         problems += self.qdrant_problems("r")
+        problems += self.embedder_problems()
+        if self.llm_provider == "fake":
+            problems.append("llm_provider must be a real provider")
+        if not (self.anthropic_api_key and self.anthropic_api_key.get_secret_value().strip()):
+            problems.append("anthropic_api_key is required")
+        if not self.llm_real_documents_approved:
+            problems.append("llm_real_documents_approved must be decided")
+        if self.ask_min_similarity is None:
+            problems.append("ask_min_similarity must be calibrated")
         if not self._jwt_keyring:
             problems.append("jwt_signing_keys is required")
         if not self._identifier_key:

@@ -23,9 +23,14 @@ from app.core.security import CSRF_HEADER
 from app.db.session import create_engine, create_session_factory
 from app.services.auth.service import AuthService
 from app.services.documents.service import DocumentService
+from app.services.embeddings.factory import build_embedder
 from app.services.indexing.service import IndexingService
+from app.services.llm.factory import build_llm
 from app.services.processing.service import ProcessingService
+from app.services.rag.retrieval import Retriever
+from app.services.rag.service import AskService
 from app.services.storage.local import LocalStorageBackend
+from app.services.vectorstore.chunk_index import index_opener
 from app.services.vectorstore.qdrant_provider import create_qdrant_client
 from app.services.workspaces.service import WorkspaceService
 
@@ -47,10 +52,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.processing_service = ProcessingService(settings, app.state.document_service)
     app.state.indexing_service = IndexingService(settings, app.state.document_service)
+    app.state.retriever = Retriever(
+        build_embedder(settings, timeout_s=settings.query_embed_timeout_s, tries=2),
+        index_opener(app.state.qdrant),
+    )
+    llm = build_llm(settings)
+    app.state.ask_service = AskService(
+        settings, app.state.workspace_service, app.state.document_service, app.state.retriever, llm
+    )
     logger.info("startup", extra={"env": settings.env})
     try:
         yield
     finally:
+        if llm is not None:
+            await llm.close()
         await app.state.qdrant.close()
         await engine.dispose()
         logger.info("shutdown")
@@ -91,7 +106,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         BodySizeLimitMiddleware,
         default_limit=settings.max_request_body_bytes,
         # Exact upload route only; enforced on the stream, incl. chunked bodies.
-        path_limits={f"{settings.api_prefix}/documents/upload": settings.max_upload_bytes},
+        path_limits={
+            f"{settings.api_prefix}/documents/upload": settings.max_upload_bytes,
+            f"{settings.api_prefix}/chat/ask": 16 * 1024,
+        },
     )
     docs_paths = frozenset(
         p for p in (app.docs_url, app.openapi_url, f"{app.docs_url}/oauth2-redirect") if p
