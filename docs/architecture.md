@@ -510,3 +510,14 @@ How they work: [indexing.md](indexing.md) and [evaluation.md](evaluation.md).
 **Not measured:** quality, speed and memory with real E5 weights. The 1.5 GB memory limit is an estimate.
 
 **Not done:** 5.6 needs a dataset checked by people, and 5.7 (end to end on real documents) needs 4.6.
+
+### Phase 6, milestone 6.1 — Query processing and keyword search (2026-12-25)
+The revised Phase 6 architecture was approved on 2026-12-25. How this part works: [rag.md](rag.md). Migration `0008` adds the generated column `document_chunks.search_vector`. There is no endpoint yet.
+
+**Deviations from the approved plan:**
+- Punctuation is turned into spaces when text is indexed, so a date matches with any separator. The plan listed each separator as an alternative spelling.
+- Ranking uses `ts_rank` instead of `ts_rank_cd`, and each search vector is unpacked once. The first version exceeded the 15 s statement limit on 100,000 chunks; this one took 0.9 to 2.7 s.
+
+**Residual risks:**
+- Keyword search time grows with the number of chunks searched, and parallel questions have not been measured.
+- The word lists for language and stop words were written by an AI model and not reviewed by a Hindi speaker.

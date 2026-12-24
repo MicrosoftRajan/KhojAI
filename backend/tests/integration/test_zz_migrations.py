@@ -82,7 +82,7 @@ def test_downgrade_refuses_to_orphan_vectors() -> None:
     )
     result = _alembic("downgrade", "0005")
     assert result.returncode != 0 and "refusing to downgrade" in result.stderr
-    # 0007 had nothing to protect and stepped down; 0006 refused.
+    # 0008 and 0007 had nothing to protect and stepped down; 0006 refused.
     assert _alembic("current").stdout.startswith("0006")
     result = _alembic("upgrade", "head")
     assert result.returncode == 0, result.stderr[-2000:]
@@ -95,7 +95,7 @@ def test_downgrade_and_upgrade_round_trip() -> None:
         result = _alembic(*step)
         assert result.returncode == 0, result.stderr[-2000:]
     current = _alembic("current")
-    assert "0007 (head)" in current.stdout
+    assert "0008 (head)" in current.stdout
 
 
 def test_models_match_migrations() -> None:
