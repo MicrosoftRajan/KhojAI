@@ -13,26 +13,17 @@ import logging
 import sys
 
 from app.core.logging import configure_logging
-from app.db.models import EmbeddingSpace
 from app.db.session import create_engine, create_session_factory
 from app.services.chunking.tokens import FileTokenCounter
 from app.services.embeddings.base import EmbeddingError, EmbeddingProvider
-from app.services.embeddings.fake import FakeEmbeddingProvider
-from app.services.embeddings.socket_provider import SocketEmbeddingProvider
+from app.services.embeddings.factory import build_embedder
 from app.services.indexing.pipeline import IndexingPipeline
-from app.services.vectorstore.chunk_index import ChunkIndex
+from app.services.vectorstore.chunk_index import index_opener
 from app.services.vectorstore.qdrant_provider import create_qdrant_client
 from app.workers import runtime
 from app.workers.settings import IndexerSettings
 
 logger = logging.getLogger("patramiq.indexing")
-
-
-def build_embedder(settings: IndexerSettings) -> EmbeddingProvider:
-    if settings.embedding_provider == "fake":
-        logger.warning("fake_embedder_active: search results are meaningless")
-        return FakeEmbeddingProvider()
-    return SocketEmbeddingProvider(settings.embedding_model, settings.embedder_socket)
 
 
 async def _wait_for_embedder(embedder: EmbeddingProvider, stop: asyncio.Event) -> None:
@@ -58,11 +49,8 @@ async def main() -> None:
     engine = create_engine(settings, "patramiq-indexer")
     client = create_qdrant_client(settings)
 
-    def open_index(space: EmbeddingSpace) -> ChunkIndex:
-        return ChunkIndex(client, space.collection, space.dimension)
-
     pipeline = IndexingPipeline(
-        create_session_factory(engine), counter, embedder, open_index, settings.lease_s
+        create_session_factory(engine), counter, embedder, index_opener(client), settings.lease_s
     )
     try:
         await runtime.serve(pipeline.run_once, stop, settings.poll_interval_s)

@@ -521,3 +521,40 @@ The revised Phase 6 architecture was approved on 2026-12-25. How this part works
 **Residual risks:**
 - Keyword search time grows with the number of chunks searched, and parallel questions have not been measured.
 - The word lists for language and stop words were written by an AI model and not reviewed by a Hindi speaker.
+
+### Phase 6, milestone 6.2 — Semantic and hybrid search (2026-12-25)
+`services/rag/retrieval.py` joins semantic and keyword search. The API container now mounts the embedder's socket, read-only. There is still no endpoint. How it works, and the measured delay while documents are being indexed: [rag.md](rag.md).
+
+**Deviations from the approved plan:**
+- The text of all hits (at most 60) is loaded before the best 20 are chosen, not after. Useless vectors and repeated text therefore cannot take the place of real passages.
+- The API asks the embedder which model it runs before every question. Its reply to a question does not say so, and a restart could have changed it.
+- The settings of the embedder are one class, shared by the API and the indexer.
+
+**Residual risks:**
+- A question waits for the indexing batch that is running. On a slower machine that could exceed the 5 s limit and give a 503.
+- Many questions at once have not been measured. They share one embedder and the API's 10 database connections.
+- A compromised API can now also keep the embedder busy. It could already read the text it may send.
+- Retrieval quality is unmeasured until the reviewed dataset exists (6.6).
+
+### Phase 6, milestones 6.3–6.5 — Checked answers, language model, endpoint (2026-12-25)
+`POST /api/v1/chat/ask` answers a question with page citations or abstains. How it works: [rag.md](rag.md). Migration `0009` adds `ask_requests` and two functions. The only new dependency is Anthropic's SDK. The reply schema has no free answer text, which replaces the schema in section 6.
+
+**Deviations from the approved plan:**
+- A crashed question counts as running for 6 minutes, not 2, because a request may be configured to last 5.
+- Similar passages are not skipped as redundant, only contained ones.
+- Links in a claim are checked against the quotes as well.
+- If any quote of a claim is wrong, the whole claim is removed, even if another quote is right.
+- Usage of a deleted user is deleted with the account.
+
+**Evidence:** two tenants with the same documents, a user who belongs to both, planted vectors, access lost during the model call, races for each limit, and an instruction hidden in a document. 16 checks were removed on purpose, one at a time, and tests failed every time.
+
+**Residual risks:**
+- **The real model has never been called.** All tests use a fake one or a fake transport.
+- The API holds the Anthropic key and has internet access. Production needs an outbound allowlist.
+- A quote can be real and still not support its claim.
+- A question may occupy a request for up to 75 s.
+
+### Phase 6, milestone 6.6 — Evaluation of answers, tool only (2026-12-25)
+[evaluation.md](evaluation.md) describes the tool. **Nothing has been measured**, so there is no relevance threshold, no choice between models and no decision about a reranker. A reranker was therefore not built.
+
+**Milestone 6.7** (real documents from upload to answer) needs the Patram adapter (4.6) and a decision about sending users' documents to Anthropic.

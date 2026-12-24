@@ -10,12 +10,14 @@ RLS before using it. Rules kept here:
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from qdrant_client import AsyncQdrantClient, models
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
+
+from app.db.models import EmbeddingSpace
 
 QUERY_LIMIT = 256  # strict mode: also the page size of scrolling
 _WORKSPACE, _DOCUMENT = "workspace_id", "document_id"
@@ -206,6 +208,11 @@ class ChunkIndex:
             if document is not None:
                 hits.append(Hit(_uuid(p.id), document, p.score))
         return hits
+
+
+def index_opener(client: AsyncQdrantClient) -> Callable[[EmbeddingSpace], ChunkIndex]:
+    """Each space has its own collection. Callers never hold the client itself."""
+    return lambda space: ChunkIndex(client, space.collection, space.dimension)
 
 
 def _uuid(value: object) -> uuid.UUID:

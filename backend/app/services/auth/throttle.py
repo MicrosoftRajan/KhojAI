@@ -49,6 +49,8 @@ class LockNamespace(IntEnum):
     PROCESS_USER = 7
     PROCESS_WORKSPACE = 8
     INDEX_USER = 9
+    ASK_USER = 10  # this and the next one: taken in app_reserve_ask (migration 0009)
+    ASK_WORKSPACE = 11
 
 
 # ---------------------------------------------------------------- pure helpers --------

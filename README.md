@@ -101,7 +101,13 @@ docker compose -f infrastructure/docker-compose.yml --profile processing --profi
 curl http://localhost:8000/api/v1/documents/$DOC/index -H "Authorization: Bearer $TOKEN"
 ```
 
-There is no search or question answering endpoint yet. Phase 6 is in progress: see [docs/rag.md](docs/rag.md).
+## Questions (Phase 6)
+Answers a question from the documents of a workspace, with page citations, or says that they do not contain the answer. **It needs an Anthropic API key, costs money, and sends excerpts to Anthropic: use only public or made-up documents for now.** Setup and rules: [docs/rag.md](docs/rag.md).
+
+```bash
+curl -X POST http://localhost:8000/api/v1/chat/ask -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d "{\"workspace_id\": \"$WS\", \"question\": \"...\"}"
+```
 
 ## Authentication contract
 Frontend and client rules (token storage, CSRF headers, single-flight refresh, error codes, throttles, native clients): see [docs/auth-contract.md](docs/auth-contract.md).

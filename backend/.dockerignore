@@ -6,6 +6,7 @@
 !scripts/purge_auth_events.py
 !scripts/reconcile_storage.py
 !scripts/manage_index.py
+!scripts/check_llm.py
 !requirements.txt
 !requirements-embedder.txt
 **/__pycache__/

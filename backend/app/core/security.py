@@ -24,6 +24,7 @@ from app.services.auth.service import AuthService, Principal
 from app.services.documents.service import DocumentService
 from app.services.indexing.service import IndexingService
 from app.services.processing.service import ProcessingService
+from app.services.rag.service import AskService
 from app.services.workspaces.service import WorkspaceContext, WorkspaceService
 
 CSRF_HEADER = "X-PatramIQ-CSRF"
@@ -105,6 +106,14 @@ def get_indexing_service(request: Request) -> IndexingService:
 
 
 IndexingServiceDep = Annotated[IndexingService, Depends(get_indexing_service)]
+
+
+def get_ask_service(request: Request) -> AskService:
+    service: AskService = request.app.state.ask_service
+    return service
+
+
+AskServiceDep = Annotated[AskService, Depends(get_ask_service)]
 
 
 def request_ip_hmac(request: Request, settings: SettingsDep) -> bytes:

@@ -98,6 +98,16 @@ def test_admin_key_and_signing_secret_never_reach_the_api() -> None:
     assert _secret("patramiq_qdrant_jwt_secret") not in seen
 
 
+def test_only_the_api_holds_the_anthropic_key() -> None:
+    services = json.loads(docker("compose", "config", "--format", "json"))["services"]
+    holders = {
+        name
+        for name, service in services.items()
+        if any(s["source"] == "patramiq_anthropic_api_key" for s in service.get("secrets", []))
+    }
+    assert holders == {"api"}
+
+
 # ---------------------------------------------------------------- PostgreSQL log ------
 
 

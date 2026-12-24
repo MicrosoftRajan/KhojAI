@@ -1,20 +1,30 @@
-"""What the caller may search, and keyword search in it. App role, inside ``tenant_transaction``.
+"""What the caller may search, keyword search in it, and the text of what was found. App role,
+inside ``tenant_transaction``.
 
 Every query names the workspace *and* runs under row-level security: either layer alone blocks
-another workspace. Results are ids. The text is loaded separately.
+another workspace. Searches return ids. ``load_passages`` is the only way from an id to text.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
-from sqlalchemy import ARRAY, Boolean, Integer, Text, bindparam, select, text
+from sqlalchemy import ARRAY, Boolean, Integer, Text, bindparam, select, text, tuple_
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import EmbeddingSpace, SpaceStatus
+from app.db.models import (
+    Document,
+    DocumentChunk,
+    DocumentChunkSource,
+    DocumentElement,
+    DocumentPage,
+    EmbeddingSpace,
+    SpaceStatus,
+)
 from app.services.rag.query import Term
 
 
@@ -36,12 +46,42 @@ class KeywordHit:
     words: int  # how many other terms
 
 
+@dataclass(frozen=True)
+class Passage:
+    """A chunk the caller may read. ``content`` and ``section_path`` are untrusted document text."""
+
+    chunk_id: uuid.UUID
+    workspace_id: uuid.UUID
+    document_id: uuid.UUID
+    source_job_id: uuid.UUID
+    sequence: int
+    page_start: int
+    page_end: int
+    kind: str
+    section_path: list[str]
+    content: str
+    token_count: int
+    content_sha256: bytes
+
+
 async def active_space(session: AsyncSession) -> EmbeddingSpace | None:
     return (
         await session.execute(
             select(EmbeddingSpace).where(EmbeddingSpace.status == SpaceStatus.ACTIVE)
         )
     ).scalar_one_or_none()
+
+
+async def live_documents(
+    session: AsyncSession, workspace_id: uuid.UUID, document_ids: Sequence[uuid.UUID] | None = None
+) -> set[uuid.UUID]:
+    """The documents of a workspace, or those of ``document_ids`` among them, indexed or not."""
+    query = select(Document.id).where(
+        Document.workspace_id == workspace_id, Document.deleted_at.is_(None)
+    )
+    if document_ids is not None:
+        query = query.where(Document.id.in_(document_ids))
+    return set((await session.execute(query)).scalars())
 
 
 # The last completed index of each document, unless a newer extraction has replaced its content.
@@ -156,3 +196,96 @@ async def keyword_search(
         },
     )
     return [KeywordHit(r.id, r.document_id, r.exact, r.words) for r in rows]
+
+
+_PASSAGE = (
+    DocumentChunk.id,
+    DocumentChunk.workspace_id,
+    DocumentChunk.document_id,
+    DocumentChunk.source_job_id,
+    DocumentChunk.sequence,
+    DocumentChunk.page_start,
+    DocumentChunk.page_end,
+    DocumentChunk.kind,
+    DocumentChunk.section_path,
+    DocumentChunk.content,
+    DocumentChunk.token_count,
+    DocumentChunk.content_sha256,
+)
+
+
+async def load_passages(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    documents: Sequence[SearchableDocument],
+    chunk_ids: Sequence[uuid.UUID],
+) -> list[Passage]:
+    """Those of ``chunk_ids`` that belong to the current index of ``documents``, in no order."""
+    if not documents or not chunk_ids:
+        return []
+    current = tuple_(
+        DocumentChunk.document_id, DocumentChunk.source_job_id, DocumentChunk.chunk_profile
+    )
+    rows: Iterable[Any] = await session.execute(
+        select(*_PASSAGE).where(
+            DocumentChunk.workspace_id == workspace_id,
+            DocumentChunk.id.in_(chunk_ids),
+            current.in_([(d.document_id, d.source_job_id, d.chunk_profile) for d in documents]),
+        )
+    )
+    return [Passage(*row) for row in rows]
+
+
+@dataclass(frozen=True)
+class SourceElement:
+    """An extracted element a chunk was made from. ``text`` and ``data`` are untrusted."""
+
+    element_id: uuid.UUID
+    page_number: int
+    warnings: tuple[str, ...]
+    text: str
+    data: dict[str, Any] | None
+    row_start: int | None
+    row_end: int | None
+
+
+@dataclass(frozen=True)
+class ChunkOrigin:
+    document_name: str
+    sources: list[SourceElement]  # in reading order
+
+
+async def load_origins(
+    session: AsyncSession, workspace_id: uuid.UUID, chunk_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, ChunkOrigin]:
+    """Where chunks come from. A chunk that the caller may no longer read, or whose document was
+    deleted or extracted anew, is missing from the result."""
+    rows = await session.execute(
+        select(
+            DocumentChunkSource.chunk_id,
+            Document.display_name,
+            DocumentElement.id,
+            DocumentPage.page_number,
+            DocumentPage.warnings,
+            DocumentElement.text,
+            DocumentElement.data,
+            DocumentChunkSource.row_start,
+            DocumentChunkSource.row_end,
+        )
+        .join(Document, Document.id == DocumentChunkSource.document_id)
+        .join(DocumentElement, DocumentElement.id == DocumentChunkSource.element_id)
+        .join(DocumentPage, DocumentPage.id == DocumentElement.page_id)
+        .where(
+            DocumentChunkSource.workspace_id == workspace_id,
+            DocumentChunkSource.chunk_id.in_(chunk_ids),
+            Document.deleted_at.is_(None),
+        )
+        .order_by(DocumentChunkSource.chunk_id, DocumentChunkSource.ordinal)
+    )
+    found: dict[uuid.UUID, ChunkOrigin] = {}
+    for chunk_id, name, element_id, page, warnings, content, data, first, last in rows:
+        origin = found.setdefault(chunk_id, ChunkOrigin(name, []))
+        origin.sources.append(
+            SourceElement(element_id, page, tuple(warnings), content, data, first, last)
+        )
+    return found

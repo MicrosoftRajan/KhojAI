@@ -169,6 +169,8 @@ async def test_security_definer_functions_are_hardened(migrator_engine: AsyncEng
         "processing_close_active(uuid,text)": [],
         "processing_on_document_deleted()": [],
         "app_request_indexing(uuid)": app,
+        "app_reserve_ask(uuid,text,text,text,integer,integer,integer,integer)": app,
+        "app_settle_ask(uuid,text,integer,integer,integer)": app,
         "indexer_leased_source()": indexer,
         "indexer_claim_job(text,integer,uuid,text)": indexer,
         "indexer_heartbeat(integer)": indexer,

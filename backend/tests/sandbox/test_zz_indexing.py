@@ -153,6 +153,75 @@ def _wait(user: Uploader, doc: str, wanted: str) -> dict[str, Any]:
     raise AssertionError(state)
 
 
+# The API's own code, settings, database role, Qdrant token and embedder socket. Only the catalog
+# entry is replaced, as in tiny_start.py.
+_SEARCH = """
+import asyncio, json, sys, uuid
+sys.path.insert(0, "/srv")
+from app.services.embeddings import catalog
+spec = catalog.EmbeddingSpec("onnx", "test/tiny", "r1", 384, 512, "tiny-v1")
+none = catalog.ModelFile("", "", 0)
+catalog.CATALOG["me5-small"] = catalog.CatalogEntry(spec, none, none, "query: ", "passage: ")
+from app.core.exceptions import AppError
+from app.main import get_app
+from app.services.processing.service import Caller
+from app.services.rag.query import prepare
+async def main():
+    app = get_app()
+    async with app.router.lifespan_context(app), app.state.session_factory() as session:
+        user, workspace = map(uuid.UUID, sys.argv[1:3])
+        try:
+            r = await app.state.retriever.retrieve(session, user, workspace, prepare(sys.argv[3]))
+            a = await app.state.ask_service.ask(
+                session, Caller(user, b"x" * 32), workspace, sys.argv[3]
+            )
+        except AppError as e:
+            return {"error": e.code}
+        return {
+            "answer": a.reason or a.text,
+            "quotes": [c.quote for c in a.citations],
+            "pages": [c.place.page_start for c in a.citations],
+            "searched": [str(d) for d in r.searched],
+            "semantic": sum(c.semantic_rank is not None for c in r.candidates),
+            "keyword": sum(c.keyword_rank is not None for c in r.candidates),
+            "text": bool(r.candidates) and all(c.passage.content for c in r.candidates),
+            "dropped": r.dropped,
+        }
+print(json.dumps(asyncio.run(main())))
+"""
+
+
+def test_api_searches_its_own_workspace_through_the_real_services(
+    user: Uploader, space: None
+) -> None:
+    doc = _start(user, 3)
+    _wait(user, doc, "completed")
+
+    def ask() -> dict[str, Any]:
+        return _run("api", _SEARCH, user.id, user.ws, "synthetic fixture page")  # type: ignore[no-any-return]
+
+    found = ask()
+    assert doc in found["searched"] and found["dropped"] == 0
+    assert found["semantic"] and found["keyword"] and found["text"]
+    # The fake model repeats a sentence; the quote, its page and the usage row are real.
+    assert found["answer"] == found["quotes"][0] and found["pages"][0] >= 1
+    usage = "SELECT outcome FROM ask_requests ORDER BY created_at DESC LIMIT 1;\n"
+    assert "answered" in _psql(usage)
+
+    stranger = Uploader()
+    stranger.http.close()
+    denied = _run("api", _SEARCH, stranger.id, user.ws, "synthetic fixture page")
+    assert denied == {"error": "not_found"}
+
+    docker("compose", "stop", "embedder")
+    try:
+        assert ask() == {"error": "search_unavailable"}
+        assert user.http.get(f"{BASE}/documents/{doc}", headers=user.auth).status_code == 200
+    finally:
+        docker("compose", "up", "-d", "--no-build", "--no-deps", "--wait", "embedder")
+    assert ask() == found
+
+
 def test_upload_to_index_to_deletion(user: Uploader, space: None) -> None:
     doc = _start(user, 4)
     done = _wait(user, doc, "completed")  # starts by itself after extraction

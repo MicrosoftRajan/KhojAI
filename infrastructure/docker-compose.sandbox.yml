@@ -4,6 +4,8 @@ services:
   api:
     image: patramiq-api:sandbox
     ports: !override ["127.0.0.1:18000:8000"]
+    environment:
+      PATRAMIQ_LLM_PROVIDER: fake # tests never call a paid API
   migrate:
     image: patramiq-api:sandbox
   pdf-probe:

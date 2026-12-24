@@ -1,4 +1,4 @@
-"""Delete auth_events older than the retention window (default 90 days).
+"""Delete auth_events and question usage older than the retention window (default 90 days).
 
 The application role cannot delete audit rows (auth_events is append-only for it), so this
 runs with the migrator credentials, e.g. from the image:
@@ -38,7 +38,14 @@ async def purge(days: int) -> dict[str, int]:
             sessions = await conn.execute(
                 text("DELETE FROM auth_sessions WHERE absolute_expires_at < :c"), {"c": cutoff}
             )
-        return {"auth_events": events.rowcount, "auth_sessions": sessions.rowcount}
+            asked = await conn.execute(
+                text("DELETE FROM ask_requests WHERE created_at < :c"), {"c": cutoff}
+            )
+        return {
+            "auth_events": events.rowcount,
+            "auth_sessions": sessions.rowcount,
+            "ask_requests": asked.rowcount,
+        }
     finally:
         await engine.dispose()
 

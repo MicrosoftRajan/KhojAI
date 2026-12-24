@@ -16,6 +16,7 @@ dependencies = [
     "pyjwt>=2.9",
     "email-validator>=2.2",
     "pypdfium2>=5.16",
+    "anthropic>=2.25,<3",
 ]
 
 [dependency-groups]
