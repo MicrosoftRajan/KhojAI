@@ -101,7 +101,7 @@ docker compose -f infrastructure/docker-compose.yml --profile processing --profi
 curl http://localhost:8000/api/v1/documents/$DOC/index -H "Authorization: Bearer $TOKEN"
 ```
 
-There is no search or question answering yet.
+There is no search or question answering endpoint yet. Phase 6 is in progress: see [docs/rag.md](docs/rag.md).
 
 ## Authentication contract
 Frontend and client rules (token storage, CSRF headers, single-flight refresh, error codes, throttles, native clients): see [docs/auth-contract.md](docs/auth-contract.md).

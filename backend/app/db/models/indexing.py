@@ -13,6 +13,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     CheckConstraint,
+    Computed,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -25,7 +26,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, TSVECTOR, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, created_at_col, updated_at_col, uuid_pk
@@ -51,6 +52,14 @@ class ChunkKind(enum.StrEnum):
 
 # Never change: it would give every existing chunk a new id.
 _CHUNK_NAMESPACE = uuid.UUID("6f0f5bb4-0d0c-5a43-9c39-0f5f3c1f7a52")
+# Digits, punctuation and joiners as in migration 0008, which owns this expression. The words of a
+# question are prepared in the same way in app/services/rag/query.py.
+_PUNCTUATION = "-/.,_:;()[]{}<>|\\+*=~&@#%\"।॥''"  # '' is one escaped quote
+SEARCH_VECTOR = (
+    "to_tsvector('simple'::regconfig, translate(content, "
+    f"'०१२३४५६७८९{_PUNCTUATION}' || chr(8204) || chr(8205), "
+    f"'0123456789{' ' * (len(_PUNCTUATION) - 1)}'))"
+)
 _ACTIVE = text("status IN ('queued', 'processing')")
 
 
@@ -211,6 +220,13 @@ class DocumentChunk(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     token_count: Mapped[int] = mapped_column(Integer, nullable=False)
     content_sha256: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
+    # Written by PostgreSQL and only used inside queries, so never loaded.
+    search_vector: Mapped[str | None] = mapped_column(
+        TSVECTOR,
+        Computed(SEARCH_VECTOR, persisted=True),
+        deferred=True,
+        deferred_raiseload=True,
+    )
     created_at: Mapped[datetime] = created_at_col()
 
 
