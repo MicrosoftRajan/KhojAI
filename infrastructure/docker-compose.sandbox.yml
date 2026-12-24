@@ -8,3 +8,53 @@ services:
     image: patramiq-api:sandbox
   pdf-probe:
     image: patramiq-pdf-probe:sandbox
+  pdf-render:
+    image: patramiq-pdf-render:sandbox
+  storage-broker:
+    image: patramiq-api:sandbox
+  ingestion-worker:
+    image: patramiq-api:sandbox
+  index-admin:
+    image: patramiq-api:sandbox
+    entrypoint: ["python", "/opt/test/tiny_start.py", "admin"]
+    volumes:
+      - ../backend/tests/sandbox/tiny_start.py:/opt/test/tiny_start.py:ro
+      - ../backend/.cache/tiny-model:/models:ro
+  # The real images with a tiny hand-made model (tests/tiny_model.py), so nothing is downloaded.
+  # The start scripts only add that model to the catalog; everything else is unchanged.
+  embedder:
+    image: patramiq-embedder:sandbox
+    entrypoint: ["python", "-I", "/opt/test/tiny_start.py", "embedder"]
+    volumes: !override
+      - embedder_socket:/run/patramiq-embed
+      - ../backend/tests/sandbox/tiny_start.py:/opt/test/tiny_start.py:ro
+      - ../backend/.cache/tiny-model:/models:ro
+  indexer:
+    image: patramiq-indexer:sandbox
+    command: ["python", "/opt/test/tiny_start.py", "indexer"]
+    environment:
+      PATRAMIQ_TOKENIZER_PATH: /models/test--tiny/r1/tokenizer.json
+    volumes: !override
+      - ./docker/certs/ca.crt:/etc/patramiq/ca.crt:ro
+      - embedder_socket:/run/patramiq-embed:ro
+      - ../backend/tests/sandbox/tiny_start.py:/opt/test/tiny_start.py:ro
+      - ../backend/.cache/tiny-model:/models:ro
+  # Stands in for the ingestion worker: same image and uid, renderer socket only.
+  render-client:
+    build: # always the local image, never one pulled from a registry
+      context: ../backend
+    image: patramiq-api:sandbox
+    user: "10005:10001"
+    read_only: true
+    tmpfs: ["/tmp:size=128m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+    init: true
+    entrypoint: ["sleep", "infinity"]
+    healthcheck: { disable: true }
+    volumes:
+      - pdf_render_socket:/run/patramiq-render:ro
+    depends_on:
+      pdf-render:
+        condition: service_healthy

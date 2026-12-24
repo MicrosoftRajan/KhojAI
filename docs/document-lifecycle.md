@@ -48,6 +48,13 @@ The API responds **204** as soon as step 1 commits, because the document is alre
 - a `delete_storage_failed` audit event and an error log are written;
 - the reconciler retries later.
 
+## Chunks and vectors
+
+The database rules exist (migration `0006`), but no indexer or endpoint uses them yet. `documents.status` describes extraction only; indexing has its own status in `embedding_jobs`.
+
+- **Extraction completes:** older indexing work is cancelled (`superseded`) and one job is queued for each embedding space in use. The old chunks disappear in the same transaction, so the document is not searchable until it is indexed again.
+- **Document deleted:** chunks and extracted text are deleted in the same transaction. A purge job is queued for each space that may hold vectors. It starts up to 11 minutes later, once no indexer can still hold a lease. Vectors contain no text.
+
 ## Reconciliation and retention: `scripts/reconcile_storage.py`
 
 The reconciler runs with the **migrator** credentials and the storage volume, never inside the API. It is a dry run by default; `--apply` makes changes.
@@ -60,7 +67,7 @@ docker compose -f infrastructure/docker-compose.yml run --rm reconcile --apply  
 1. Finishes `deleting` rows: removes the bytes, then sets `deleted`.
 2. Removes staging files abandoned for more than 1 hour.
 3. Removes **orphan** objects (no live or `deleting` row references them) older than `--orphan-age-s` (default 3600, minimum 600). The age guard avoids racing an in-flight upload.
-4. Hard-deletes `deleted` tombstones older than `--purge-days` (default **90**, minimum 30), writing a `purged` audit event for each.
+4. Hard-deletes `deleted` tombstones older than `--purge-days` (default **90**, minimum 30), writing a `purged` audit event for each. A tombstone stays while a vector purge for it is unfinished.
 
 Recommended schedule: daily (cron or a Kubernetes CronJob).
 

@@ -31,17 +31,23 @@ jobs:
       - name: Lint
         run: uv run ruff check . && uv run ruff format --check .
       - name: Type check
-        run: uv run mypy app
+        run: uv run mypy app evaluation
       - name: SAST (bandit)
-        run: uv run bandit -r app -c pyproject.toml
+        run: uv run bandit -r app scripts -c pyproject.toml
       - name: Tests (unit + security)
         run: uv run pytest -q
       - name: requirements.txt matches uv.lock
         run: |
           uv export --format requirements-txt --no-dev --no-emit-project -q -o /tmp/req.txt
           diff <(grep -v '^#' requirements.txt) <(grep -v '^#' /tmp/req.txt)
+      - name: requirements-embedder.txt matches uv.lock
+        run: |
+          uv export --format requirements-txt --only-group embedder --no-emit-project -q -o /tmp/emb.txt
+          diff <(grep -v '^#' requirements-embedder.txt) <(grep -v '^#' /tmp/emb.txt)
       - name: Dependency audit
-        run: uv run pip-audit -r requirements.txt --strict --require-hashes
+        run: |
+          uv run pip-audit -r requirements.txt --strict --require-hashes
+          uv run pip-audit -r requirements-embedder.txt --strict --require-hashes
 
   secrets-scan:
     runs-on: ubuntu-24.04
@@ -93,6 +99,54 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: backend
+          target: pdf-render
+          load: true
+          push: false
+          tags: patramiq-pdf-render:ci
+      - name: Renderer image runs as its own non-root user
+        run: test "$(docker run --rm --entrypoint id patramiq-pdf-render:ci -u)" = "10004"
+      - name: Renderer container scan (block on High/Critical)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: patramiq-pdf-render:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: backend
+          target: embedder
+          load: true
+          push: false
+          tags: patramiq-embedder:ci
+      - name: Embedder image runs as its own non-root user
+        run: test "$(docker run --rm --entrypoint id patramiq-embedder:ci -u)" = "10007"
+      - name: Embedder container scan (block on High/Critical)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: patramiq-embedder:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: backend
+          target: indexer
+          load: true
+          push: false
+          tags: patramiq-indexer:ci
+      - name: Indexer image runs as its own non-root user
+        run: test "$(docker run --rm --entrypoint id patramiq-indexer:ci -u)" = "10006"
+      - name: Indexer container scan (block on High/Critical)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: patramiq-indexer:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
 
   integration:
     runs-on: ubuntu-24.04
@@ -116,7 +170,7 @@ jobs:
           run --rm migrate
       - name: Integration tests (fresh test DB, migrations, RLS/authz/auth flows)
         run: uv --directory backend sync --locked && bash backend/scripts/run_integration_tests.sh
-      - name: PDF probe isolation (attacks against the real containers, own compose project)
+      - name: Isolation of every document service (attacks against the real containers, own compose project)
         run: bash backend/scripts/run_sandbox_tests.sh
       - name: Logs on failure
         if: failure()

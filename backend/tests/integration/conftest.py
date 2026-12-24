@@ -27,7 +27,7 @@ ORIGIN = "https://app.patramiq.test"
 CSRF = {"Origin": ORIGIN, "X-PatramIQ-CSRF": "1"}
 PASSWORD = "violet tangerine orbit 42"
 TABLES = (
-    "document_events, documents, auth_events, refresh_tokens, auth_sessions, "
+    "embedding_spaces, document_events, documents, auth_events, refresh_tokens, auth_sessions, "
     "workspace_members, workspaces, users"
 )
 

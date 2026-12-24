@@ -24,6 +24,9 @@ gen_secret() {
 gen_secret pg_superuser_password
 gen_secret pg_migrator_password
 gen_secret patramiq_db_password
+gen_secret patramiq_worker_db_password
+gen_secret patramiq_broker_db_password
+gen_secret patramiq_indexer_db_password
 gen_secret patramiq_qdrant_api_key
 gen_secret patramiq_qdrant_jwt_secret
 gen_secret patramiq_identifier_hash_key
@@ -32,6 +35,11 @@ gen_secret patramiq_identifier_hash_key
 python3 "$ROOT/backend/scripts/mint_qdrant_token.py" --keep-valid \
   --secret-file "$SECRETS/patramiq_qdrant_jwt_secret" --out "$SECRETS/patramiq_qdrant_api_token" \
   --access r --collection chunks__me5-small__d384__v1
+# The indexer's: also writes points, still cannot create or drop a collection.
+python3 "$ROOT/backend/scripts/mint_qdrant_token.py" --keep-valid \
+  --secret-file "$SECRETS/patramiq_qdrant_jwt_secret" \
+  --out "$SECRETS/patramiq_qdrant_indexer_token" \
+  --access rw --collection chunks__me5-small__d384__v1
 
 # JWT key ring: {"<kid>": "<base64url 32 random bytes>"}. Rotate by adding a new kid and
 # setting PATRAMIQ_JWT_ACTIVE_KID; drop the old kid after one access-token TTL.

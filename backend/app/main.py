@@ -23,6 +23,8 @@ from app.core.security import CSRF_HEADER
 from app.db.session import create_engine, create_session_factory
 from app.services.auth.service import AuthService
 from app.services.documents.service import DocumentService
+from app.services.indexing.service import IndexingService
+from app.services.processing.service import ProcessingService
 from app.services.storage.local import LocalStorageBackend
 from app.services.vectorstore.qdrant_provider import create_qdrant_client
 from app.services.workspaces.service import WorkspaceService
@@ -43,6 +45,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.document_service = DocumentService(
         settings, LocalStorageBackend(settings.storage_local_root)
     )
+    app.state.processing_service = ProcessingService(settings, app.state.document_service)
+    app.state.indexing_service = IndexingService(settings, app.state.document_service)
     logger.info("startup", extra={"env": settings.env})
     try:
         yield

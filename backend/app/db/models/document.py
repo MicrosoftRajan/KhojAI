@@ -52,6 +52,8 @@ DOCUMENT_EVENT_KINDS = (
     "process_requested",
     "process_throttled",
     "process_cancelled",
+    "index_requested",
+    "index_throttled",
 )
 
 

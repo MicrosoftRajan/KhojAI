@@ -22,6 +22,7 @@ settings = MigrationSettings()
 config.attributes["app_db_role"] = settings.app_db_role
 config.attributes["worker_db_role"] = settings.worker_db_role
 config.attributes["broker_db_role"] = settings.broker_db_role
+config.attributes["indexer_db_role"] = settings.indexer_db_role
 # Explicit owner of schema objects (functions are re-owned to it in 0002).
 config.attributes["owner_role"] = settings.migrator_db_user
 

@@ -46,6 +46,9 @@ class LockNamespace(IntEnum):
     REFRESH_IP = 4
     MEMBER_ADD = 5
     UPLOAD_USER = 6
+    PROCESS_USER = 7
+    PROCESS_WORKSPACE = 8
+    INDEX_USER = 9
 
 
 # ---------------------------------------------------------------- pure helpers --------

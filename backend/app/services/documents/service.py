@@ -318,12 +318,18 @@ class DocumentService:
         user_id: uuid.UUID,
         document_id: uuid.UUID,
         ip_hmac: bytes | None,
+        min_role: WorkspaceRole = WorkspaceRole.VIEWER,
     ) -> Document:
+        """A live document in which the user has ``min_role``. Every refusal is audited."""
         async with tenant_transaction(session, user_id):
             found = await doc_repo.get_visible(session, document_id, user_id)
         if found is None:
             await self._denied(session, user_id, document_id, ip_hmac, "not_found_or_not_member")
             raise NotFoundError
+        if not found[1].at_least(min_role):
+            # A member already knows the document exists: 403, not 404.
+            await self._denied(session, user_id, document_id, ip_hmac, "insufficient_role")
+            raise PermissionDeniedError
         return found[0]
 
     async def _denied(
@@ -358,15 +364,7 @@ class DocumentService:
         """Soft delete then remove bytes. Idempotent from the API's view: the document
         disappears immediately; if byte removal fails the row stays ``deleting`` and
         scripts/reconcile_storage.py finishes it."""
-        async with tenant_transaction(session, user_id):
-            found = await doc_repo.get_visible(session, document_id, user_id)
-        if found is None:
-            await self._denied(session, user_id, document_id, ip_hmac, "not_found_or_not_member")
-            raise NotFoundError
-        if not found[1].at_least(WorkspaceRole.EDITOR):
-            # A member already knows the document exists: 403, not 404.
-            await self._denied(session, user_id, document_id, ip_hmac, "insufficient_role")
-            raise PermissionDeniedError
+        await self.get(session, user_id, document_id, ip_hmac, WorkspaceRole.EDITOR)
 
         key: str | None = None
         workspace_id: uuid.UUID | None = None

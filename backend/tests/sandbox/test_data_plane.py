@@ -157,7 +157,7 @@ def test_session_level_parameter_logging_cannot_leak_text() -> None:
 
 
 def test_runtime_roles_cannot_make_the_log_verbose() -> None:
-    for role in ("patramiq_app", "patramiq_worker", "patramiq_broker"):
+    for role in ("patramiq_app", "patramiq_worker", "patramiq_broker", "patramiq_indexer"):
         for setting in (
             "log_error_verbosity = 'default'",
             "log_statement = 'all'",

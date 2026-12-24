@@ -46,6 +46,14 @@ class PageStatus(enum.StrEnum):
     FAILED = "failed"
 
 
+class PageWarning(enum.StrEnum):
+    """Why the content of a finished page may be incomplete or wrong."""
+
+    SUBSTITUTED_FONTS = "substituted_fonts"
+    UNREADABLE_IMAGES = "unreadable_images"
+    TABLES_AS_TEXT = "tables_as_text"
+
+
 class ElementKind(enum.StrEnum):
     HEADING = "heading"
     PARAGRAPH = "paragraph"
@@ -170,6 +178,10 @@ class DocumentPage(Base):
             "id", "job_id", "document_id", "workspace_id", name="uq_document_pages_id_job"
         ),
         CheckConstraint(f"status IN ({_in(PageStatus)})", name="status_valid"),
+        CheckConstraint(
+            f"warnings <@ ARRAY[{_in(PageWarning)}]::varchar[] AND cardinality(warnings) <= 3",
+            name="warnings_valid",
+        ),
         Index("ix_document_pages_document_id", "document_id"),
     )
 
@@ -184,6 +196,9 @@ class DocumentPage(Base):
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
     error_code: Mapped[str | None] = mapped_column(String(48))
+    warnings: Mapped[list[str]] = mapped_column(
+        ARRAY(String(32)), nullable=False, server_default=text("'{}'")
+    )
     created_at: Mapped[datetime] = created_at_col()
     updated_at: Mapped[datetime] = updated_at_col()
 
@@ -205,6 +220,10 @@ class DocumentElement(Base):
             ondelete="CASCADE",
         ),
         UniqueConstraint("page_id", "position", name="uq_document_elements_page_id_position"),
+        # Referenced by document_chunk_sources.
+        UniqueConstraint(
+            "id", "job_id", "document_id", "workspace_id", name="uq_document_elements_id_job"
+        ),
         CheckConstraint(f"kind IN ({_in(ElementKind)})", name="kind_valid"),
     )
 

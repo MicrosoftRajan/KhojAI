@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from app.config import Settings
+from app.config import ServiceSettings
 
 
 def build_ssl_context(mode: str, root_cert: Path | None) -> ssl.SSLContext | bool:
@@ -34,12 +34,12 @@ def build_ssl_context(mode: str, root_cert: Path | None) -> ssl.SSLContext | boo
     return ctx
 
 
-def create_engine(settings: Settings) -> AsyncEngine:
+def create_engine(settings: ServiceSettings, application_name: str = "patramiq-api") -> AsyncEngine:
     connect_args: dict[str, Any] = {
         "ssl": build_ssl_context(settings.db_ssl_mode, settings.db_ssl_root_cert),
         "timeout": settings.db_connect_timeout_s,
         "server_settings": {
-            "application_name": "patramiq-api",
+            "application_name": application_name,
             "statement_timeout": str(settings.db_statement_timeout_ms),
             "idle_in_transaction_session_timeout": "30000",
         },

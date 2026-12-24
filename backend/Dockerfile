@@ -30,8 +30,56 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=5s --retries=3 \
   CMD ["python", "-I", "/opt/probe/pdf_probe_server.py", "--healthcheck"]
 ENTRYPOINT ["python", "-I", "/opt/probe/pdf_probe_server.py"]
 
-# ---------- runtime stage (default target: keep last) ----------
-FROM ${PYTHON_IMAGE} AS runtime
+# ---------- isolated PDF page renderer (build with --target pdf-render) ----------
+# Same rules as pdf-probe, plus one font for PDFs that do not embed theirs: Noto Sans
+# Devanagari 2.007 (Latin + Devanagari, SIL Open Font License 1.1), fixed commit and hash.
+FROM ${PYTHON_IMAGE} AS pdf-render
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+RUN pip uninstall --yes --root-user-action=ignore pip \
+ && groupadd --system --gid 10004 pdfrender \
+ && useradd --system --uid 10004 --gid pdfrender --no-create-home --shell /usr/sbin/nologin pdfrender
+COPY --from=build /opt/probe-site/ /usr/local/lib/python3.12/site-packages/
+COPY --chown=root:root app/services/documents/pdf_probe.py \
+     app/services/documents/pdf_probe_server.py \
+     app/services/documents/pdf_render.py \
+     app/services/documents/pdf_render_server.py /opt/render/
+ADD --chmod=0444 --checksum=sha256:573e525d9f4923d34645fe752475419f45f8dec5a8e43f3e83c5c5f43d1f2ff9 \
+    https://raw.githubusercontent.com/notofonts/notofonts.github.io/fbe71b8489db71939ab646f91dd3fb6e8d9cdc82/fonts/NotoSansDevanagari/full/ttf/NotoSansDevanagari-Regular.ttf \
+    /opt/render/fallback.ttf
+ADD --chmod=0444 --checksum=sha256:f2095b08bed08b23a6fe26112fcd679a2bee3f002eef077eb05d215ed1051bd8 \
+    https://raw.githubusercontent.com/notofonts/notofonts.github.io/fbe71b8489db71939ab646f91dd3fb6e8d9cdc82/fonts/LICENSE \
+    /opt/render/fallback-LICENSE.txt
+USER 10004:10004
+HEALTHCHECK --interval=15s --timeout=5s --start-period=5s --retries=3 \
+  CMD ["python", "-I", "/opt/render/pdf_render_server.py", "--healthcheck"]
+ENTRYPOINT ["python", "-I", "/opt/render/pdf_render_server.py"]
+
+# ---------- isolated embedding model (build with --target embedder) ----------
+# Only Python, three packages and two scripts. The model files are mounted, not in the image.
+FROM ${PYTHON_IMAGE} AS embedder-build
+COPY requirements-embedder.txt /tmp/requirements.txt
+RUN python -m venv /opt/venv \
+ && /opt/venv/bin/pip install --no-cache-dir --require-hashes --only-binary=:all: \
+      -r /tmp/requirements.txt \
+ && mkdir /opt/site && cd /opt/venv/lib/python3.12/site-packages \
+ && cp -r numpy* onnxruntime* tokenizers* /opt/site/ \
+ && mkdir /opt/tokenizer && cp -r tokenizers* /opt/tokenizer/
+
+FROM ${PYTHON_IMAGE} AS embedder
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TOKENIZERS_PARALLELISM=false
+RUN pip uninstall --yes --root-user-action=ignore pip \
+ && groupadd --system --gid 10007 embedder \
+ && useradd --system --uid 10007 --gid embedder --no-create-home --shell /usr/sbin/nologin embedder
+COPY --from=embedder-build /opt/site/ /usr/local/lib/python3.12/site-packages/
+COPY --chown=root:root app/services/embeddings/catalog.py \
+     app/services/embeddings/embedder_server.py /opt/embedder/
+USER 10007:10007
+HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=3 \
+  CMD ["python", "-I", "/opt/embedder/embedder_server.py", "--healthcheck"]
+ENTRYPOINT ["python", "-I", "/opt/embedder/embedder_server.py"]
+
+# ---------- application code, shared by the next two targets ----------
+FROM ${PYTHON_IMAGE} AS app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:${PATH}"
@@ -53,8 +101,18 @@ COPY --chown=root:root alembic.ini ./alembic.ini
 COPY --chown=root:root migrations ./migrations
 COPY --chown=root:root scripts/purge_auth_events.py ./scripts/purge_auth_events.py
 COPY --chown=root:root scripts/reconcile_storage.py ./scripts/reconcile_storage.py
+COPY --chown=root:root scripts/manage_index.py ./scripts/manage_index.py
 
 USER 10001:10001
+
+# ---------- indexer (build with --target indexer): the application plus a tokenizer ----------
+FROM app AS indexer
+COPY --from=embedder-build /opt/tokenizer/ /opt/venv/lib/python3.12/site-packages/
+USER 10006:10001
+CMD ["python", "-m", "app.workers.indexer"]
+
+# ---------- runtime stage (default target: keep last) ----------
+FROM app AS runtime
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \

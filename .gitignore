@@ -31,6 +31,7 @@ build/
 data/
 *.log
 benchmarks/results/
+backend/evaluation/results/
 
 # --- Model caches ---
 .cache/

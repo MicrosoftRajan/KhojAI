@@ -1,17 +1,16 @@
 """Qdrant connection management.
 
-Phase 1 scope: client construction and a health probe. Collection management and
-tenant-filtered search are added in Phase 5/6 behind ``vectorstore.base``.
+Client construction and a health probe. Everything about chunk vectors is in ``chunk_index``.
 """
 
 from __future__ import annotations
 
 from qdrant_client import AsyncQdrantClient
 
-from app.config import Settings
+from app.config import QdrantSettings
 
 
-def create_qdrant_client(settings: Settings) -> AsyncQdrantClient:
+def create_qdrant_client(settings: QdrantSettings) -> AsyncQdrantClient:
     api_key = settings.qdrant_api_key.get_secret_value() if settings.qdrant_api_key else None
     return AsyncQdrantClient(
         url=settings.qdrant_url,
