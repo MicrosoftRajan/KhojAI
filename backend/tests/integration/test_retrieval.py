@@ -178,6 +178,17 @@ async def test_a_member_of_both_workspaces_gets_only_the_named_one(search: Searc
     assert {c.passage.workspace_id for c in found.candidates} == {a.ws}
 
 
+async def test_equal_similarity_has_a_fixed_order(search: Search) -> None:
+    """Qdrant itself returns ties in changing order."""
+    a = search.rig.env.a
+    vector = (await FakeEmbeddingProvider().embed_query(QUESTION)).vector
+    ids = [uuid.uuid4() for _ in range(20)]
+    for chunk in ids:
+        await search.plant(a, chunk)
+    hits = await search.rig.index.search(a.ws, [a.doc], vector, 30)
+    assert [h.chunk_id for h in hits] == sorted(ids)
+
+
 async def test_planted_vectors_add_nothing_and_change_no_order(search: Search) -> None:
     env = search.rig.env
     a, b = env.a, env.b

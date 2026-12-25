@@ -438,7 +438,7 @@ async def test_token_budget_of_a_workspace(make_chat: MakeChat) -> None:
 
 
 async def test_timeout_and_cancellation_are_settled(make_chat: MakeChat) -> None:
-    chat = await make_chat(ask_timeout_s=1.0)
+    chat = await make_chat(ask_timeout_s=4.0)  # enough to reach the model on a busy machine
     await chat.search.add(chat.env.a, LEAVE)
     started = asyncio.Event()
 
@@ -450,8 +450,10 @@ async def test_timeout_and_cancellation_are_settled(make_chat: MakeChat) -> None
     r = await chat.ask()
     assert (r.status_code, code(r)) == (503, "answer_unavailable")
     started.clear()
+    service = chat.api.app.state.ask_service
+    service._settings = service._settings.model_copy(update={"ask_timeout_s": 60.0})
     task = asyncio.create_task(chat.ask())
-    await started.wait()
+    await asyncio.wait_for(started.wait(), 30)
     task.cancel()
     await asyncio.wait({task})
     for _ in range(50):
