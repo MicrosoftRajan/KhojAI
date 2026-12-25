@@ -207,7 +207,8 @@ class ChunkIndex:
             document = _document(p.payload)
             if document is not None:
                 hits.append(Hit(_uuid(p.id), document, p.score))
-        return hits
+        # Qdrant returns equal scores in any order, which would change ranks between searches.
+        return sorted(hits, key=lambda h: (-h.score, h.chunk_id))
 
 
 def index_opener(client: AsyncQdrantClient) -> Callable[[EmbeddingSpace], ChunkIndex]:
