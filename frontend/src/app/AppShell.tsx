@@ -112,7 +112,7 @@ export function AppShell({ base, notice, workspaceMenu, userMenu, context }: Pro
         </div>
       </div>
       {drawerOpen && !isTablet && (
-        <Dialog title="PatramIQ" place="drawer" onClose={() => setDrawerOpen(false)}>
+        <Dialog title="KhojAI" place="drawer" onClose={() => setDrawerOpen(false)}>
           <Navigation base={base} collapsed={false} onNavigate={() => setDrawerOpen(false)} />
         </Dialog>
       )}
@@ -124,7 +124,7 @@ function Brand({ collapsed }: { collapsed: boolean }) {
   return (
     <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-4 text-base font-semibold">
       <img src="/favicon.svg" alt="" className="size-6" />
-      <span className={collapsed ? 'sr-only' : undefined}>PatramIQ</span>
+      <span className={collapsed ? 'sr-only' : undefined}>KhojAI</span>
     </div>
   );
 }

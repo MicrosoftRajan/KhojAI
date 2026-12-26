@@ -169,7 +169,7 @@ class EmbedderSettings(ServiceSettings):
 
 class Settings(QdrantSettings, EmbedderSettings):
     # --- General ---
-    app_name: str = "PatramIQ"
+    app_name: str = "KhojAI"
     api_prefix: str = "/api/v1"
     expose_docs: bool = False
 

@@ -1,6 +1,6 @@
-# PatramIQ
+# KhojAI
 
-Structure-aware, multilingual (English / Hindi / Hinglish) document intelligence and question answering. PatramIQ turns uploaded PDFs into page-cited, grounded answers, and abstains when the evidence is insufficient.
+Structure-aware, multilingual (English / Hindi / Hinglish) document intelligence and question answering. KhojAI turns uploaded PDFs into page-cited, grounded answers, and abstains when the evidence is insufficient.
 
 **Status (26 December 2026):** the backend is built up to question answering (milestones 6.1 to 6.5), and so is the web frontend ([validation report](docs/frontend-validation.md)). Not done yet: any measurement of quality. Patram 1.5 is connected through an [overlay](docs/processing.md#patram); without it the text of documents is made up. See [docs/architecture.md](docs/architecture.md) for the architecture, threat model and roadmap.
 

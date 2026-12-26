@@ -22,7 +22,7 @@ function Waiting() {
 function Unreachable() {
   return (
     <Main>
-      <Page title="PatramIQ cannot be reached">
+      <Page title="KhojAI cannot be reached">
         <Notice
           tone="danger"
           title="No connection to the server"

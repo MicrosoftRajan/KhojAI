@@ -112,7 +112,7 @@ function Ask({ workspaceId }: { workspaceId: string }) {
           className="min-h-0 flex-1 overflow-y-auto [@media(max-height:36rem)]:flex-none"
         >
           <div className="relative mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 py-6 md:px-8">
-            <title>Ask · PatramIQ</title>
+            <title>Ask · KhojAI</title>
             <h1 className="sr-only">Ask</h1>
             <p role="status" className="sr-only">
               {announcement(asked)}

@@ -67,7 +67,7 @@ test('keyboard: skip link, navigation and focus on the new page', async ({ page,
 
   await page.getByRole('link', { name: 'Ask' }).focus();
   await page.keyboard.press('Enter');
-  await expect(page).toHaveTitle('Answer layout · PatramIQ');
+  await expect(page).toHaveTitle('Answer layout · KhojAI');
   await expect(page.getByRole('main')).toBeFocused();
   await expect(page.getByRole('link', { name: 'Ask' })).toHaveAttribute('aria-current', 'page');
 });

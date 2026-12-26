@@ -91,7 +91,7 @@ function AddMemberForm({ workspaceId }: { workspaceId: string }) {
           autoComplete="off"
           required
           maxLength={320}
-          hint="The person needs a PatramIQ account already."
+          hint="The person needs a KhojAI account already."
           error={change.error ? errorText(change.error) : undefined}
         />
         <SelectField label="Role" name="role" defaultValue="viewer">

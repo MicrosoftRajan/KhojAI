@@ -9,7 +9,7 @@ export function duration(seconds: number): string {
 /** What to tell the user. The backend's messages for 4xx are written to be shown. */
 export function errorText(error: unknown): string {
   if (!(error instanceof ApiError)) return 'Something went wrong. Please try again.';
-  if (error.status === 0) return 'PatramIQ could not be reached. Check your connection.';
+  if (error.status === 0) return 'KhojAI could not be reached. Check your connection.';
   if (error.status === 429) {
     return error.retryAfterS
       ? `Too many attempts. Try again in ${duration(error.retryAfterS)}.`

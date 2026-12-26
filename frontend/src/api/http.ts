@@ -68,7 +68,7 @@ export async function send(path: string, options: SendOptions = {}): Promise<Res
     });
   } catch (error) {
     if (options.signal?.aborted) throw error;
-    throw new ApiError(0, 'unreachable', 'PatramIQ could not be reached.');
+    throw new ApiError(0, 'unreachable', 'KhojAI could not be reached.');
   }
   if (response.ok) return response;
   throw await toError(response);
@@ -92,7 +92,7 @@ export async function sendFile(path: string, file: Blob, options: SendFileOption
     for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = (event) => onProgress(event.loaded);
     xhr.onabort = () => reject(signal.reason);
-    xhr.onerror = () => reject(new ApiError(0, 'unreachable', 'PatramIQ could not be reached.'));
+    xhr.onerror = () => reject(new ApiError(0, 'unreachable', 'KhojAI could not be reached.'));
     xhr.onload = () => {
       const kept = new Headers();
       for (const name of ['Retry-After', 'X-Request-ID']) {
@@ -129,7 +129,7 @@ async function toError(response: Response): Promise<ApiError> {
 export async function parse<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
   const result = schema.safeParse(await response.json().catch(() => undefined));
   if (result.success) return result.data;
-  throw new ApiError(response.status, 'unexpected_reply', 'PatramIQ sent an unexpected reply.', {
+  throw new ApiError(response.status, 'unexpected_reply', 'KhojAI sent an unexpected reply.', {
     requestId: response.headers.get('X-Request-ID') ?? undefined,
   });
 }

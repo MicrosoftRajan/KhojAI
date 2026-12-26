@@ -62,7 +62,7 @@ export function LoginPage() {
         </Button>
       </form>
       <p className="text-text-2">
-        New to PatramIQ?{' '}
+        New to KhojAI?{' '}
         <Link to={`/register${search}`} className="font-medium text-accent-text underline">
           Create an account
         </Link>

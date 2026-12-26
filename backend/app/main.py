@@ -1,4 +1,4 @@
-"""PatramIQ FastAPI application factory."""
+"""KhojAI FastAPI application factory."""
 
 from __future__ import annotations
 

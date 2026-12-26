@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# PatramIQ web image: the built app and nginx, non-root. No Node at run time.
+# KhojAI web image: the built app and nginx, non-root. No Node at run time.
 # Bases pinned by digest. Update deliberately + rescan.
 FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS build
 WORKDIR /src

@@ -230,7 +230,7 @@ function subject(token: string): string {
     const payload = token.split('.')[1]!.replace(/-/g, '+').replace(/_/g, '/');
     return Claims.parse(JSON.parse(atob(payload))).sub;
   } catch {
-    throw new ApiError(200, 'unexpected_reply', 'PatramIQ sent an unexpected reply.');
+    throw new ApiError(200, 'unexpected_reply', 'KhojAI sent an unexpected reply.');
   }
 }
 

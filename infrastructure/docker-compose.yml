@@ -1,4 +1,4 @@
-# PatramIQ local stack. Run ../backend/scripts/dev_bootstrap.sh first (dev secrets + TLS).
+# KhojAI local stack. Run ../backend/scripts/dev_bootstrap.sh first (dev secrets + TLS).
 #   docker compose -f infrastructure/docker-compose.yml up --build
 #
 # Network layout:

@@ -1,4 +1,4 @@
-# PatramIQ authentication contract
+# KhojAI authentication contract
 
 This contract is for frontend and client developers. All paths are under `/api/v1`.
 

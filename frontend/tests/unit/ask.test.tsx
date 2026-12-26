@@ -95,7 +95,7 @@ test.each([
   [error(503, 'answer_unavailable'), 'Could not answer right now', true],
   [error(503, 'search_unavailable'), 'Could not answer right now', true],
   [{ status: 504 } as FakeReply, 'Could not answer right now', true], // from the proxy
-  ['offline' as const, 'PatramIQ could not be reached. Check your connection.', true],
+  ['offline' as const, 'KhojAI could not be reached. Check your connection.', true],
   [error(422, 'question_too_long'), 'The question is too long', false],
   [error(422, 'question_empty'), 'The question has no words', false],
   [{ status: 200, json: { answer: 'x' } }, 'Could not answer right now', true],

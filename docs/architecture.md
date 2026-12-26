@@ -1,10 +1,10 @@
-# PatramIQ — Backend Architecture
+# KhojAI — Backend Architecture
 
 > Approved 2026-12-22. Living document: update it with each phase and record deviations in the Phase log at the end.
 
 ## Context
 
-PatramIQ is a new multilingual (English / Hindi / Hinglish) document-intelligence and RAG backend: upload PDFs → structure-aware extraction with Patram OCR 3.0 → chunk → embed (HF baseline + BharatGen Param2) → Qdrant → grounded, page-cited answers with abstention. Implementation proceeds one phase at a time; each phase ends with a verification report.
+KhojAI is a new multilingual (English / Hindi / Hinglish) document-intelligence and RAG backend: upload PDFs → structure-aware extraction with Patram OCR 3.0 → chunk → embed (HF baseline + BharatGen Param2) → Qdrant → grounded, page-cited answers with abstention. Implementation proceeds one phase at a time; each phase ends with a verification report.
 
 ### Initial audit findings (2026-12-22)
 
@@ -234,7 +234,7 @@ The spec's tree is followed, with these justified changes:
 | pyjwt | Access tokens (minimal, maintained) |
 | qdrant-client | Vector store |
 | httpx | Patram transport, test client |
-| pymupdf | PDF page count, render, text layer. **Licence: AGPL-3.0 (or commercial)**. Acceptable for an open-source or internal project; if PatramIQ will be distributed or offered as a closed SaaS, swap in `pypdfium2` (Apache/BSD) behind `pdf_service`. **Decision needed before Phase 3.** |
+| pymupdf | PDF page count, render, text layer. **Licence: AGPL-3.0 (or commercial)**. Acceptable for an open-source or internal project; if KhojAI will be distributed or offered as a closed SaaS, swap in `pypdfium2` (Apache/BSD) behind `pdf_service`. **Decision needed before Phase 3.** |
 | torch, transformers (≥4.57), (worker only) | Param2 + HF embeddings |
 | anthropic | Official Claude SDK |
 | Dev: pytest, pytest-asyncio, ruff, mypy, bandit, pip-audit; CI: gitleaks, trivy | Quality + security gates |
