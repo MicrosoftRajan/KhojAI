@@ -41,7 +41,12 @@ class IngestionSettings(_WorkerBase):
     # Must exceed the renderer's own queue wait + time per page (30 + 30 s by default).
     render_timeout_s: float = Field(default=75.0, gt=0, le=600)
     # "fixture" returns made-up text: development and tests only.
-    parser_provider: Literal["fixture"] = "fixture"
+    parser_provider: Literal["fixture", "patram"] = "fixture"
+    # "patram": page images leave this system. Staging and production start only after somebody
+    # has decided that this is allowed for real documents.
+    parser_real_documents_approved: bool = False
+    patram_socket: Path = Path("/run/patramiq-patram/patram.sock")
+    parse_max_tokens: int = Field(default=8000, ge=1000, le=16_000)  # per page
     parse_timeout_s: float = Field(default=180.0, gt=0, le=900)
     page_concurrency: int = Field(default=2, ge=1, le=16)
     page_tries: int = Field(default=3, ge=1, le=5)
@@ -51,6 +56,8 @@ class IngestionSettings(_WorkerBase):
     def _problems(self) -> list[str]:
         if self.parser_provider == "fixture":
             return ["parser_provider must be a real provider"]
+        if not self.parser_real_documents_approved:
+            return ["parser_real_documents_approved must be decided"]
         return []
 
 

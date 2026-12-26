@@ -1,0 +1,75 @@
+# PATRAM OVERLAY: real extraction and real answers with Patram 1.5 from BharatGen's API.
+# Page images, excerpts and questions leave this computer and use up the key's budget. Their
+# retention is not known to us: only public or made-up documents.
+#   docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.patram.yml \
+#     --profile processing --profile indexing up -d --build --wait
+# Needs the key in infrastructure/secrets/patramiq_patram_api_key.
+services:
+  # The only holder of the key. No database, storage or published port. Docker cannot limit its
+  # network to one address; the process itself uses a fixed one and follows no redirects.
+  patram-gateway:
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    image: patramiq-api:dev
+    build:
+      context: ../backend
+    user: "10008:10001" # own uid; the group may use the socket
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    cap_drop: [ALL]
+    command: ["python", "-m", "app.workers.patram_gateway"]
+    secrets: [patramiq_patram_api_key]
+    volumes:
+      - patram_socket:/run/patramiq-patram
+    networks: [patram]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.workers.patram_gateway", "--healthcheck"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          pids: 64
+
+  api:
+    environment:
+      PATRAMIQ_LLM_PROVIDER: patram
+      PATRAMIQ_LLM_MAX_TOKENS: "3000"
+      PATRAMIQ_LLM_TIMEOUT_S: "35" # per try, of two, within the 75 s of a question
+    volumes:
+      - patram_socket:/run/patramiq-patram:ro
+    depends_on:
+      patram-gateway:
+        condition: service_healthy
+
+  ingestion-worker:
+    environment:
+      PATRAMIQ_PARSER_PROVIDER: patram
+    volumes:
+      - patram_socket:/run/patramiq-patram:ro
+    depends_on:
+      patram-gateway:
+        condition: service_healthy
+
+  web:
+    build:
+      args:
+        VITE_NOTICE: "Test version: pages and questions are sent to BharatGen (Patram 1.5). Use only public or made-up documents. Check answers against the source."
+
+secrets:
+  patramiq_patram_api_key:
+    file: ./secrets/patramiq_patram_api_key
+
+networks:
+  patram: {} # the gateway alone
+
+volumes:
+  patram_socket:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=64k,mode=2750,uid=10008,gid=10001"

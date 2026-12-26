@@ -129,5 +129,6 @@ async def test_probe_memory_limit_failure_is_rejected_not_accepted(tmp_path: Pat
     if sys.platform != "linux":
         pytest.skip("RLIMIT_AS is not enforced on this platform")
     with pytest.raises(InvalidDocumentError) as err:
-        await probe_pdf(path, max_pages=500, timeout_s=20, memory_mb=32, cpu_s=10)
+        # Far below what any Python needs. At 32 MB the result depended on the Python build.
+        await probe_pdf(path, max_pages=500, timeout_s=20, memory_mb=8, cpu_s=10)
     assert err.value.code == "pdf_rejected"

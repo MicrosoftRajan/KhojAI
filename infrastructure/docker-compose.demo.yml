@@ -1,0 +1,13 @@
+# DEMO OVERLAY: try the Ask page without an Anthropic key and without cost. The fake model repeats
+# one sentence of the documents, whatever the question; the notice above every page says so.
+#   docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.demo.yml \
+#     --profile processing --profile indexing up -d --build --wait
+# Back to normal: the same command without this file.
+services:
+  api:
+    environment:
+      PATRAMIQ_LLM_PROVIDER: fake
+  web:
+    build:
+      args:
+        VITE_NOTICE: "Demo: text of documents is made up, and answers come from a fake model that repeats one sentence. No AI is used."

@@ -258,13 +258,16 @@ class Settings(QdrantSettings, EmbedderSettings):
     ask_max_tokens_per_day: int = Field(default=500_000, ge=1)  # per workspace, last 24 hours
 
     # --- Language model ---
-    llm_provider: Literal["anthropic", "fake"] = "anthropic"  # "fake": development and tests only
+    # "patram": through the Patram gateway. "fake": development and tests only.
+    llm_provider: Literal["anthropic", "patram", "fake"] = "anthropic"
+    # The model and effort are for "anthropic"; the gateway fixes Patram's.
     llm_model: str = Field(default="claude-opus-5-6", pattern=r"^[a-z0-9.-]{1,64}$")
     llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     llm_max_tokens: int = Field(default=8000, ge=1000, le=32_000)  # includes thinking
     llm_timeout_s: float = Field(default=60.0, gt=0, le=300)  # per try, of two
     llm_refusal_fallback: bool = True  # Anthropic may answer with another of its models
     anthropic_api_key: SecretStr | None = None
+    patram_socket: Path = Path("/run/patramiq-patram/patram.sock")
     # Excerpts of documents leave this system. Staging and production start only after somebody
     # has decided that this is allowed for real documents.
     llm_real_documents_approved: bool = False
@@ -350,7 +353,9 @@ class Settings(QdrantSettings, EmbedderSettings):
         problems += self.embedder_problems()
         if self.llm_provider == "fake":
             problems.append("llm_provider must be a real provider")
-        if not (self.anthropic_api_key and self.anthropic_api_key.get_secret_value().strip()):
+        if self.llm_provider == "anthropic" and not (
+            self.anthropic_api_key and self.anthropic_api_key.get_secret_value().strip()
+        ):
             problems.append("anthropic_api_key is required")
         if not self.llm_real_documents_approved:
             problems.append("llm_real_documents_approved must be decided")

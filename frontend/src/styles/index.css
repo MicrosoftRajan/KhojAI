@@ -1,0 +1,141 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter/wght.css';
+@import '@fontsource-variable/noto-sans-devanagari/wght.css';
+
+/* Only our own tokens: a colour that is not listed here does not exist. */
+@theme {
+  --color-*: initial;
+  --color-bg: light-dark(#fafafa, #0e0e11);
+  --color-surface: light-dark(#ffffff, #16161a);
+  --color-muted: light-dark(#f4f4f5, #1e1e24);
+  --color-border: light-dark(#e4e4e7, #2a2a32);
+  --color-control: light-dark(#85858f, #6f6f7c);
+  --color-text: light-dark(#18181b, #ededef);
+  --color-text-2: light-dark(#5b5b66, #a0a0ab);
+  --color-accent: light-dark(#4f46e5, #5b54e8);
+  --color-accent-hover: light-dark(#4338ca, #4f46e5);
+  --color-on-accent: #ffffff;
+  --color-accent-text: light-dark(#4338ca, #a5b4fc);
+  --color-accent-subtle: light-dark(#eef2ff, #20203a);
+  --color-success: light-dark(#166534, #4ade80);
+  --color-success-bg: light-dark(#f0fdf4, #0f2417);
+  --color-warning: light-dark(#92400e, #fbbf24);
+  --color-warning-bg: light-dark(#fffbeb, #2a1f08);
+  --color-danger: light-dark(#b91c1c, #f87171);
+  --color-danger-bg: light-dark(#fef2f2, #2d1214);
+  /* Cited text only, so that a highlight always means "this is in your document". */
+  --color-evidence: light-dark(#fef3c7, #3a2e0a);
+  --color-evidence-edge: light-dark(#b45309, #d97706);
+  --color-backdrop: rgb(0 0 0 / 0.5);
+
+  --font-sans: 'Inter Variable', 'Noto Sans Devanagari Variable', system-ui, sans-serif;
+
+  --text-*: initial;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.75rem;
+  --text-xl: 1.5rem;
+  --text-xl--line-height: 2rem;
+
+  --radius-*: initial;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-full: 999px;
+
+  --shadow-*: initial;
+  --shadow-float: 0 8px 24px rgb(0 0 0 / 0.14);
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+  [data-theme='light'] {
+    color-scheme: light;
+  }
+  [data-theme='dark'] {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-bg font-sans text-sm text-text antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent-text);
+    outline-offset: 2px;
+  }
+  main:focus-visible {
+    outline: none; /* receives focus after navigation, only to move screen readers */
+  }
+  button:not([aria-disabled='true']),
+  [role='menuitem'],
+  [role='menuitemradio'] {
+    cursor: pointer;
+  }
+  /* The page behind an open dialog does not scroll. */
+  html:has(dialog[open]) {
+    overflow: hidden;
+  }
+}
+
+/* Long answers. Vowel signs need more room than Latin letters. */
+@utility prose-answer {
+  max-width: 70ch;
+  font-size: 1rem;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  &:lang(hi):not(:lang(hi-Latn)) {
+    line-height: 1.8;
+  }
+}
+
+/* 36 px high, 44 px for fingers. */
+@utility control-size {
+  min-height: 2.25rem;
+  @media (pointer: coarse) {
+    min-height: 2.75rem;
+  }
+}
+
+/* A small control inside a text: more room for fingers without moving the lines apart. */
+@utility touch-target {
+  position: relative;
+  @media (pointer: coarse) {
+    &::after {
+      content: '';
+      position: absolute;
+      inset: -0.625rem -0.125rem;
+    }
+  }
+}
+
+/* iPhones zoom into a field with letters below 16 px and stay zoomed in. */
+@utility control-text {
+  @media (pointer: coarse) {
+    font-size: 1rem;
+  }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+@utility animate-appear {
+  animation: appear 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

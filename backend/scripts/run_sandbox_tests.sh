@@ -10,6 +10,7 @@ INFRA="$BACKEND/../infrastructure"
 export COMPOSE_PROJECT_NAME=patramiq_sandbox
 export COMPOSE_FILE="$INFRA/docker-compose.yml:$INFRA/docker-compose.sandbox.yml"
 export COMPOSE_PROFILES=processing,indexing
+export PATRAMIQ_WEB_NET=10.213.2 # next to a running development stack
 # A tiny real ONNX model in place of the 470 MB one; see tests/sandbox/tiny_start.py.
 (cd "$BACKEND" && uv run python -m tests.tiny_model .cache/tiny-model/test--tiny/r1 384)
 trap 'docker compose down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
