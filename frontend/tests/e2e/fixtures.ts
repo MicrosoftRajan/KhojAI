@@ -11,6 +11,9 @@ export const test = base.extend<{ clean: void }>({
         if (m.type() !== 'error' || m.text().startsWith('Failed to load resource')) return;
         // Firefox: the test opened another page while a font was loading (NS_BINDING_ABORTED).
         if (/^\[JavaScript Error: "downloadable font: .* status=2152398850 /.test(m.text())) return;
+        // Safari's engine on Linux: a hint for phone keyboards in index.html that it does not know.
+        if (m.text() === 'Viewport argument key "interactive-widget" not recognized and ignored.')
+          return;
         problems.push(`console: ${m.text()}`);
       });
       context.on('request', (r) => {

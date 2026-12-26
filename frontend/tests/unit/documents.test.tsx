@@ -293,3 +293,24 @@ test('the overview shows the newest five and what is still in progress', async (
   expect(within(running).getByRole('link', { name: 'Old but running.pdf' })).toBeVisible();
   expect(screen.getByRole('link', { name: 'See all: 7 documents' })).toBeVisible();
 });
+
+test('the focus is not lost when the row that has it disappears', async () => {
+  const { documents, created } = workspace();
+  fake.api.addDocument(created, 'Leave.pdf', {});
+  fake.api.addDocument(created, 'Travel.pdf', {});
+  const { client } = await open(documents);
+  const remove = async (name: string) => {
+    fake.api.documents.splice(
+      fake.api.documents.findIndex((d) => d.name === name),
+      1,
+    );
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(screen.queryByRole('link', { name })).toBeNull());
+  };
+  const button = await screen.findByRole('button', { name: 'Delete Leave.pdf' });
+  act(() => button.focus());
+  await remove('Travel.pdf');
+  expect(button).toHaveFocus(); // another row is no reason to move it
+  await remove('Leave.pdf');
+  expect(screen.getByRole('main')).toHaveFocus();
+});
