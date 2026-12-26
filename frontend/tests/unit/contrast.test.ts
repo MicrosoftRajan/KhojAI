@@ -30,6 +30,16 @@ const PAIRS: [string, string, number][] = [
   ...['bg', 'surface', 'muted', 'evidence', 'warning-bg', 'danger-bg'].map(
     (bg): [string, string, number] => ['text-2', bg, 4.5],
   ),
+  ...['ask-1', 'ask-2', 'ask-3', 'ask-4'].flatMap((bg) =>
+    ['text', 'text-2', 'accent-text', 'danger'].map((fg): [string, string, number] => [
+      fg,
+      bg,
+      4.5,
+    ]),
+  ),
+  ['on-tile', 'tile', 4.5],
+  ['on-send', 'send', 4.5],
+  ['on-send', 'send-hover', 4.5],
   ['on-accent', 'accent', 4.5],
   ['on-accent', 'accent-hover', 4.5],
   ['accent-text', 'bg', 4.5],

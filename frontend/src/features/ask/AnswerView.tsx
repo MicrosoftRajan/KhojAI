@@ -59,7 +59,7 @@ function Answered({ answer, openSource, onOpenSource }: Props) {
   const { segments, citations, conflict, incomplete } = answer;
   return (
     <>
-      <section className="space-y-3">
+      <section className="space-y-3 rounded-xl border border-border bg-surface p-4 shadow-card md:p-6">
         <Badge tone="active">AI answer</Badge>
         {conflict && (
           <Notice tone="warning" title="Your documents disagree">
@@ -126,7 +126,7 @@ function SourceCard({ citation, isOpen, onOpen }: CardProps) {
   return (
     <li
       aria-current={isOpen || undefined}
-      className="space-y-2 rounded-lg border border-border bg-surface p-4 aria-[current]:border-accent-text"
+      className="space-y-2 rounded-xl border border-border bg-surface p-4 shadow-card aria-[current]:border-accent-text"
     >
       <p className="wrap-anywhere">
         <span className="text-text-2">[{citation.id}]</span>{' '}

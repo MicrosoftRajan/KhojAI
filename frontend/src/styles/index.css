@@ -26,6 +26,16 @@
   /* Cited text only, so that a highlight always means "this is in your document". */
   --color-evidence: light-dark(#fef3c7, #3a2e0a);
   --color-evidence-edge: light-dark(#b45309, #d97706);
+  /* The Ask page: a soft background, dark tiles and one warm button. */
+  --color-ask-1: light-dark(#ecedfc, #15152a);
+  --color-ask-2: light-dark(#f8e9ee, #21151d);
+  --color-ask-3: light-dark(#f3e6dd, #1f1813);
+  --color-ask-4: light-dark(#eee0f5, #1c1428);
+  --color-tile: light-dark(#3d3d42, #3a3a44);
+  --color-on-tile: #ffffff;
+  --color-send: #e39a84;
+  --color-send-hover: #da8a72;
+  --color-on-send: #2b1610;
   --color-backdrop: rgb(0 0 0 / 0.5);
 
   --font-sans: 'Inter Variable', 'Noto Sans Devanagari Variable', system-ui, sans-serif;
@@ -41,14 +51,19 @@
   --text-lg--line-height: 1.75rem;
   --text-xl: 1.5rem;
   --text-xl--line-height: 2rem;
+  --text-2xl: 2.5rem;
+  --text-2xl--line-height: 3rem;
 
   --radius-*: initial;
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
+  --radius-xl: 18px;
+  --radius-2xl: 26px;
   --radius-full: 999px;
 
   --shadow-*: initial;
+  --shadow-card: 0 2px 8px rgb(0 0 0 / 0.06);
   --shadow-float: 0 8px 24px rgb(0 0 0 / 0.14);
 }
 
@@ -92,6 +107,13 @@
   &:lang(hi):not(:lang(hi-Latn)) {
     line-height: 1.8;
   }
+}
+
+@utility bg-ask {
+  background:
+    radial-gradient(circle at 0% 0%, var(--color-ask-1), transparent 60%),
+    radial-gradient(circle at 0% 100%, var(--color-ask-3), transparent 55%),
+    radial-gradient(circle at 90% 100%, var(--color-ask-4), transparent 60%), var(--color-ask-2);
 }
 
 /* 36 px high, 44 px for fingers. */

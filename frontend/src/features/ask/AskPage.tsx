@@ -1,28 +1,23 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { SendHorizontal, Sparkles } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 
 import { duration } from '../../api/errorText';
 import { ApiError } from '../../api/http';
 import { useWait } from '../../auth/useWait';
 import { Button } from '../../components/Button';
-import { EmptyState } from '../../components/EmptyState';
-import { SelectField, TextAreaField } from '../../components/Field';
 import { Notice } from '../../components/Notice';
-import { Page } from '../../components/Page';
 import { Skeleton } from '../../components/Skeleton';
-import { count } from '../../lib/format';
 import { langOf } from '../../lib/language';
 import { TOUCH } from '../../lib/useMediaQuery';
-import { useDocuments } from '../documents/api';
 import { SourcePanel } from '../source/SourcePanel';
 import { useUserId } from '../workspaces/api';
 import { useCurrentWorkspace } from '../workspaces/context';
 import { AnswerView } from './AnswerView';
+import { Composer } from './Composer';
 import { failureOf } from './failure';
 import {
-  LANGUAGES,
   lengthOf,
   MAX_LENGTH,
   questions,
@@ -32,14 +27,7 @@ import {
   type Question,
 } from './questions';
 import { ScopeDialog } from './ScopeDialog';
-
-const LANGUAGE_TEXT: Record<Language, string> = {
-  auto: 'Same as the question',
-  en: 'English',
-  hi: 'हिन्दी',
-  hinglish: 'Hinglish',
-};
-const COUNT_FROM = 800;
+import { Start, startWith } from './Start';
 
 export function AskPage() {
   const { id } = useCurrentWorkspace();
@@ -91,8 +79,7 @@ function Ask({ workspaceId }: { workspaceId: string }) {
     else setParams({}, { replace: true });
   }
 
-  function submit(event?: FormEvent) {
-    event?.preventDefault();
+  function submit() {
     if (!canAsk) return;
     ask({ text, language, documents });
     setText('');
@@ -100,11 +87,11 @@ function Ask({ workspaceId }: { workspaceId: string }) {
     if (window.matchMedia(TOUCH).matches) input.current?.blur();
   }
 
-  function onKeyDown(event: KeyboardEvent) {
-    // While a Hindi keyboard composes a word, Enter only accepts that word.
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    submit();
+  function startQuestion(start: string) {
+    flushSync(() => setText(startWith(start, text)));
+    const end = input.current?.value.length ?? 0;
+    input.current?.focus();
+    input.current?.setSelectionRange(end, end);
   }
 
   function cancel() {
@@ -124,7 +111,9 @@ function Ask({ workspaceId }: { workspaceId: string }) {
           tabIndex={0}
           className="min-h-0 flex-1 overflow-y-auto [@media(max-height:36rem)]:flex-none"
         >
-          <Page title="Ask">
+          <div className="relative mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 py-6 md:px-8">
+            <title>Ask · PatramIQ</title>
+            <h1 className="sr-only">Ask</h1>
             <p role="status" className="sr-only">
               {announcement(asked)}
             </p>
@@ -138,59 +127,25 @@ function Ask({ workspaceId }: { workspaceId: string }) {
                 onOpenSource={openSource}
               />
             ) : (
-              <Start workspaceId={workspaceId} />
+              <Start
+                workspaceId={workspaceId}
+                onStart={startQuestion}
+                onChooseDocuments={() => setChoosing(true)}
+              />
             )}
-          </Page>
-        </div>
-        <form onSubmit={submit} className="shrink-0 border-t border-border bg-surface">
-          <div className="mx-auto w-full max-w-5xl space-y-3 px-4 py-3 md:px-8">
-            <TextAreaField
-              ref={input}
-              label="Question"
-              rows={2}
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              onKeyDown={onKeyDown}
-              hint={length >= COUNT_FROM ? `${length} of ${MAX_LENGTH} characters` : undefined}
-              error={
-                length > MAX_LENGTH ? 'The question is too long. Please shorten it.' : undefined
-              }
-            />
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="flex min-w-0 flex-col gap-1.5">
-                <span id="search-in" className="font-medium">
-                  Search in
-                </span>
-                <Button
-                  id="search-in-value"
-                  aria-labelledby="search-in search-in-value"
-                  onClick={() => setChoosing(true)}
-                >
-                  {documents ? count(documents.length, 'document') : 'All documents'}
-                </Button>
-              </div>
-              <div className="min-w-0">
-                <SelectField
-                  label="Answer in"
-                  value={language}
-                  onChange={(event) =>
-                    setLanguage(LANGUAGES.find((l) => l === event.target.value) ?? 'auto')
-                  }
-                >
-                  {LANGUAGES.map((l) => (
-                    <option key={l} value={l} lang={l === 'hi' ? 'hi' : undefined}>
-                      {LANGUAGE_TEXT[l]}
-                    </option>
-                  ))}
-                </SelectField>
-              </div>
-              <Button type="submit" variant="primary" disabled={!canAsk} className="ml-auto">
-                <SendHorizontal aria-hidden className="size-4" />
-                Ask
-              </Button>
-            </div>
           </div>
-        </form>
+        </div>
+        <Composer
+          input={input}
+          text={text}
+          onText={setText}
+          language={language}
+          onLanguage={setLanguage}
+          documents={documents}
+          onChooseDocuments={() => setChoosing(true)}
+          canAsk={canAsk}
+          onSubmit={submit}
+        />
       </div>
       {source && (
         <SourcePanel
@@ -221,26 +176,6 @@ function announcement(asked: Asked | undefined): string {
   return asked.answer.abstained ? 'No answer in your documents' : 'The answer is ready';
 }
 
-function Start({ workspaceId }: { workspaceId: string }) {
-  const { data } = useDocuments(workspaceId);
-  return (
-    <EmptyState icon={Sparkles} title="Ask about your documents">
-      <p>In English, Hindi or Hinglish. Every answer shows the words it is based on.</p>
-      {data?.length === 0 && (
-        <p>
-          This workspace has no documents yet.{' '}
-          <Link
-            to={`/w/${workspaceId}/documents`}
-            className="font-medium text-accent-text underline"
-          >
-            Go to documents
-          </Link>
-        </p>
-      )}
-    </EmptyState>
-  );
-}
-
 type ResultProps = {
   asked: Asked;
   workspaceId: string;
@@ -254,7 +189,7 @@ function Result({ asked, workspaceId, onCancel, onRetry, openSource, onOpenSourc
   const { question } = asked;
   return (
     <article className="space-y-6">
-      <header className="space-y-1">
+      <header className="ml-auto w-fit max-w-[85%] space-y-1 rounded-xl border border-border bg-surface px-4 py-3 shadow-card">
         <h2
           lang={langOf(question.text)}
           className="text-base font-semibold wrap-anywhere whitespace-pre-wrap"

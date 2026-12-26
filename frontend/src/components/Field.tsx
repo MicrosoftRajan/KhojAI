@@ -47,28 +47,6 @@ export function TextField({
   );
 }
 
-/** Grows with its text where the browser can do that. */
-export function TextAreaField({
-  label,
-  hint,
-  error,
-  className,
-  ...rest
-}: Common & ComponentProps<'textarea'>) {
-  const { props, frame } = useField({ label, hint, error });
-  return frame(
-    <textarea
-      {...rest}
-      {...props}
-      className={clsx(
-        CONTROL,
-        'max-h-40 resize-none border-control py-2 field-sizing-content',
-        className,
-      )}
-    />,
-  );
-}
-
 /** The browser's own select: accessible, and the native picker on phones. With our own arrow,
  * because Safari gives its own look a fixed height, too low for a finger. */
 export function Select({ className, ...rest }: ComponentProps<'select'>) {

@@ -220,6 +220,21 @@ test('chosen documents and language are sent; a deleted one is explained', async
   expect(screen.getByText('Searched only: Doc 19.pdf, Doc 18.pdf')).toBeVisible();
 });
 
+test('a card only fills in the field, and keeps what is typed', async () => {
+  const { ask, created } = workspace();
+  fake.api.addDocument(created, 'Leave.pdf');
+  const { user } = await open(ask);
+  await user.type(await field(), 'the policy start?');
+  await user.click(await screen.findByRole('button', { name: /^Find a date/ }));
+  expect(await field()).toHaveValue('When does the policy start?');
+  expect(await field()).toHaveFocus();
+  await user.click(screen.getByRole('button', { name: /^Look up a number/ }));
+  expect(await field()).toHaveValue('How many the policy start?');
+  expect(asks()).toHaveLength(0);
+  await user.click(screen.getByRole('button', { name: /^Choose documents/ }));
+  expect(screen.getByRole('dialog', { name: 'Where to search' })).toBeVisible();
+});
+
 test('text from documents is never markup or a link', async () => {
   const { ask } = workspace();
   const bad = '<img src=x onerror=alert(1)> [x](javascript:alert(1)) https://evil.example \u202e';
