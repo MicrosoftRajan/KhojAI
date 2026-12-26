@@ -57,7 +57,8 @@ services:
   web:
     build:
       args:
-        VITE_NOTICE: "Test version: pages and questions are sent to BharatGen (Patram 1.5). Use only public or made-up documents. Check answers against the source."
+        # Empty on purpose: without this, the notice of the base file ("text is made up") would show.
+        VITE_NOTICE: ""
 
 secrets:
   patramiq_patram_api_key:

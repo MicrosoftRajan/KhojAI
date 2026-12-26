@@ -9,7 +9,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { NavLink, Outlet } from 'react-router';
+import { NavLink, Outlet, useLocation } from 'react-router';
 
 import { IconButton } from '../components/Button';
 import { Dialog } from '../components/Dialog';
@@ -40,6 +40,7 @@ export function AppShell({ base, notice, workspaceMenu, userMenu, context }: Pro
   const isDesktop = useMediaQuery(DESKTOP);
   const [choice, setChoice] = useState(() => readStored('patramiq.sidebar'));
   const collapsed = choice ? choice === 'collapsed' : !isDesktop;
+  const isAsk = useLocation().pathname === `${base}/ask`; // it has its own background
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   function toggleSidebar() {
@@ -87,8 +88,13 @@ export function AppShell({ base, notice, workspaceMenu, userMenu, context }: Pro
             </div>
           </div>
         )}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-surface px-2 md:px-4">
+        <div className={clsx('flex min-w-0 flex-1 flex-col', isAsk && 'bg-ask')}>
+          <header
+            className={clsx(
+              'flex h-14 shrink-0 items-center gap-2 px-2 md:px-4',
+              !isAsk && 'border-b border-border bg-surface',
+            )}
+          >
             {!isTablet && (
               <IconButton
                 label="Open navigation"
