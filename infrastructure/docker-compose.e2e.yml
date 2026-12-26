@@ -1,0 +1,53 @@
+# TEST OVERLAY for frontend/scripts/run-e2e-real.sh: own image tags and ports, so that the browser
+# tests can run next to a developer's normal stack and never touch its data.
+services:
+  api:
+    image: patramiq-api:e2e
+    ports: !override ["127.0.0.1:18100:8000"]
+    # Only so that it knows the tiny model below. The command stays the one of docker-compose.yml.
+    entrypoint: ["python", "/opt/test/tiny_start.py"]
+    volumes:
+      - ../backend/tests/sandbox/tiny_start.py:/opt/test/tiny_start.py:ro
+      - ../backend/.cache/tiny-model:/models:ro
+    environment:
+      PATRAMIQ_CORS_ALLOWED_ORIGINS: '["http://localhost:13200"]'
+      PATRAMIQ_LLM_PROVIDER: fake # tests never call a paid API
+      PATRAMIQ_REGISTER_IP_MAX: "100" # every test makes its own accounts
+      PATRAMIQ_REFRESH_IP_PER_MINUTE: "60"
+  web:
+    image: patramiq-web:e2e
+    ports: !override ["127.0.0.1:13200:8080"]
+  migrate:
+    image: patramiq-api:e2e
+  pdf-probe:
+    image: patramiq-pdf-probe:e2e
+  pdf-render:
+    image: patramiq-pdf-render:e2e
+  storage-broker:
+    image: patramiq-api:e2e
+  ingestion-worker:
+    image: patramiq-api:e2e
+  # A tiny hand-made model instead of a download, exactly as in docker-compose.sandbox.yml.
+  index-admin:
+    image: patramiq-api:e2e
+    entrypoint: ["python", "/opt/test/tiny_start.py", "admin"]
+    volumes:
+      - ../backend/tests/sandbox/tiny_start.py:/opt/test/tiny_start.py:ro
+      - ../backend/.cache/tiny-model:/models:ro
+  embedder:
+    image: patramiq-embedder:e2e
+    entrypoint: ["python", "-I", "/opt/test/tiny_start.py", "embedder"]
+    volumes: !override
+      - embedder_socket:/run/patramiq-embed
+      - ../backend/tests/sandbox/tiny_start.py:/opt/test/tiny_start.py:ro
+      - ../backend/.cache/tiny-model:/models:ro
+  indexer:
+    image: patramiq-indexer:e2e
+    command: ["python", "/opt/test/tiny_start.py", "indexer"]
+    environment:
+      PATRAMIQ_TOKENIZER_PATH: /models/test--tiny/r1/tokenizer.json
+    volumes: !override
+      - ./docker/certs/ca.crt:/etc/patramiq/ca.crt:ro
+      - embedder_socket:/run/patramiq-embed:ro
+      - ../backend/tests/sandbox/tiny_start.py:/opt/test/tiny_start.py:ro
+      - ../backend/.cache/tiny-model:/models:ro

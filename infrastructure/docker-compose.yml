@@ -4,7 +4,8 @@
 # Network layout:
 #   data  (internal: no internet egress)  postgres, qdrant, api
 #   edge                                   api only (egress to Anthropic; excerpts of documents leave here)
-# Only the API publishes a port, bound to 127.0.0.1.
+#   web                                    web and api: the web container reaches nothing else
+# Only the web container (the app, http://localhost:3200) and the API publish a port, bound to 127.0.0.1.
 
 name: patramiq
 
@@ -65,6 +66,20 @@ services:
     read_only: true
     tmpfs: ["/tmp:size=64m,mode=1777"]
     cap_drop: [ALL]
+    # The image's command, except that the client address given by the web container, and by
+    # nobody else, is believed. Otherwise all users of the app would share one rate limit.
+    command:
+      - uvicorn
+      - app.main:get_app
+      - --factory
+      - --host=0.0.0.0
+      - --port=8000
+      - --proxy-headers
+      - --forwarded-allow-ips=${PATRAMIQ_WEB_NET:-10.213.0}.2
+      - --no-server-header
+      - --timeout-keep-alive=5
+      - --limit-concurrency=200
+      - --timeout-graceful-shutdown=20
     environment:
       PATRAMIQ_ENV: dev
       PATRAMIQ_LOG_LEVEL: INFO
@@ -79,7 +94,7 @@ services:
       # staging/prod requirement (see docs/architecture.md).
       PATRAMIQ_QDRANT_ALLOW_INSECURE_TRANSPORT: "true"
       # Exact origins allowed to call cookie-authenticated auth endpoints (CSRF + CORS).
-      PATRAMIQ_CORS_ALLOWED_ORIGINS: '["http://localhost:3000"]'
+      PATRAMIQ_CORS_ALLOWED_ORIGINS: '["http://localhost:3200"]'
       # Document storage: dedicated volume, never served; 0700, owned by uid 10001.
       PATRAMIQ_STORAGE_LOCAL_ROOT: /var/lib/patramiq/storage
       PATRAMIQ_EMBEDDING_MODEL: me5-small # the same as for the embedder and the indexer
@@ -105,11 +120,37 @@ services:
         condition: service_started
       pdf-probe:
         condition: service_healthy
-    networks: [data, edge]
+    networks: [data, edge, web]
     deploy:
       resources:
         limits:
           memory: 512m
+
+  # The app: static files, and /api passed on to the API, so that both have one origin.
+  web:
+    <<: *hardening
+    build:
+      context: ../frontend
+      args:
+        VITE_NOTICE: "Demo extraction: text is made up, not read from your PDFs."
+    image: patramiq-web:dev
+    user: "101:101"
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    cap_drop: [ALL]
+    ports:
+      - "127.0.0.1:3200:8080"
+    depends_on:
+      api:
+        condition: service_started
+    networks:
+      web:
+        ipv4_address: ${PATRAMIQ_WEB_NET:-10.213.0}.2 # the API trusts exactly this address
+    deploy:
+      resources:
+        limits:
+          memory: 96m
+          pids: 32
 
   # Parses untrusted PDFs. No network, secrets, document storage or capabilities; the API
   # passes one open read-only descriptor per request over the Unix socket. Do not add mounts,
@@ -456,6 +497,13 @@ networks:
   data:
     internal: true
   edge: {}
+  # A fixed range, because the API must know the address of the web container. Other containers get
+  # .4 to .7, so none can take it. Another project on the same host sets PATRAMIQ_WEB_NET.
+  web:
+    ipam:
+      config:
+        - subnet: ${PATRAMIQ_WEB_NET:-10.213.0}.0/29
+          ip_range: ${PATRAMIQ_WEB_NET:-10.213.0}.4/30
 
 volumes:
   pg_data: {}

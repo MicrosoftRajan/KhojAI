@@ -1,0 +1,11 @@
+*
+!index.html
+!package.json
+!package-lock.json
+!tsconfig.json
+!vite.config.ts
+!security-headers.ts
+!public/
+!src/
+!nginx/
+!scripts/check-build.mjs

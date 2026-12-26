@@ -1,5 +1,6 @@
-"""Starts the embedder, the indexer or the operations command with the tiny model in place of
-``me5-small`` (SANDBOX ONLY, mounted by docker-compose.sandbox.yml). Hashes are still checked."""
+"""Starts the embedder, the indexer, the API or the operations command with the tiny model in place
+of ``me5-small`` (TESTS ONLY, mounted by docker-compose.sandbox.yml and docker-compose.e2e.yml).
+Hashes are still checked."""
 
 import functools
 import hashlib
@@ -41,5 +42,9 @@ elif what == "indexer":
         indexer.FileTokenCounter, sha256=tokenizer.sha256
     )
     asyncio.run(indexer.main())
+elif what == "uvicorn":  # the API, with the command line of docker-compose.yml
+    import uvicorn
+
+    uvicorn.main()
 else:
     runpy.run_path("/srv/scripts/manage_index.py", run_name="__main__")

@@ -54,14 +54,22 @@ def start(
     entry: CatalogEntry, model: server.Model, sock: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Start:
     monkeypatch.setattr(server, "peer_uid", lambda _: os.getuid())
+    # The socket file exists slightly before the server listens, so wait for its own message.
+    ready, log = threading.Event(), server.log
+
+    def _log(message: str, **facts: object) -> None:
+        log(message, **facts)
+        if message == "embedder_ready":
+            ready.set()
+
+    monkeypatch.setattr(server, "log", _log)
 
     def _start(runner_model: Any = None, wait_s: float = 5) -> SocketEmbeddingProvider:
         runner = server.Runner(runner_model or model, 2, wait_s)
         threading.Thread(
             target=server.Server(runner, entry, set()).serve, args=(sock,), daemon=True
         ).start()
-        while not sock.exists():
-            time.sleep(0.01)
+        assert ready.wait(10)
         return SocketEmbeddingProvider("tiny", sock, timeout_s=5, backoff_s=0.01)
 
     return _start
