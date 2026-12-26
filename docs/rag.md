@@ -76,7 +76,9 @@ The model gets their text, labels for this request (`E1`, `D1`), the question an
 - **Refusals:** if the model declines, Anthropic runs the request again on another Claude model. `PATRAMIQ_LLM_REFUSAL_FALLBACK=false` switches that off.
 - Only a normal end of the reply is used. A refusal, a cut-off or an invalid reply is an error.
 
-**Setup:** run `bash backend/scripts/dev_bootstrap.sh`, put an API key into `infrastructure/secrets/patramiq_anthropic_api_key`, restart the API. Only the API container gets the key. Then try it with three small paid questions about made-up text:
+**With Patram instead of Claude:** see [processing.md](processing.md#patram). The same checks apply to its answers.
+
+**Setup for Claude:** run `bash backend/scripts/dev_bootstrap.sh`, put an API key into `infrastructure/secrets/patramiq_anthropic_api_key`, restart the API. Only the API container gets the key. Then try it with three small paid questions about made-up text:
 
 ```bash
 docker compose -f infrastructure/docker-compose.yml exec api python scripts/check_llm.py

@@ -1,6 +1,6 @@
 # Document processing (Phase 4)
 
-**Status:** the whole path works with a **fixture provider that returns made-up text**. The adapter for the real model (Patram) is not written, because its prompts and output format are only in files that need an accepted licence.
+**Status:** works with Patram 1.5 through BharatGen's API ([below](#patram)), tried so far with one made-up page. Without the Patram overlay, a **fixture provider returns made-up text**.
 
 ```
  API ── queue (PostgreSQL) ──► ingestion-worker ──► storage-broker   the one leased PDF, as an open file
@@ -63,6 +63,32 @@ docker compose -f infrastructure/docker-compose.yml run --rm migrate
 ```
 
 Staging and production refuse to start with the fixture provider.
+
+## Patram
+
+```bash
+docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.patram.yml \
+  --profile processing --profile indexing up -d --build --wait
+```
+
+Put the key into `infrastructure/secrets/patramiq_patram_api_key` first. **Page images, excerpts and questions go to BharatGen, whose retention we do not know: use only public or made-up documents.** Documents extracted with the fixture keep their made-up text until they are processed again.
+
+`patram-gateway` (uid 10008) is the only holder of the key. It has no database or storage, and its own network. The ingestion worker (still without internet) may send it a page image, the API a question; address, model, page prompt and answer schema are fixed in [`patram_gateway.py`](../backend/app/workers/patram_gateway.py). Docker does not limit its network to one address: in production, a firewall must.
+
+| Gateway status | For a page | For a question |
+|---|---|---|
+| `rate_limited`, `busy`, `unavailable` | Job retried later | Asked once more, then 503 |
+| `budget`, `misconfigured` | Job retried later | 503 |
+| `rejected`, or cut off at the token limit | Job fails, because the same request would fail and be paid again | 503 |
+
+**Answers.** Patram does not quote reliably and fails with a strict JSON format, so [`patram_provider.py`](../backend/app/services/llm/patram_provider.py) lets it answer in plain sentences with line numbers, finds the line that carries each sentence and quotes that. The usual checks then apply. Hindi questions about English text are translated first, and answers afterwards.
+
+**Known limits**, from 41 questions on one 7-page English document (26 December 2026), not a measurement:
+- English was right in 32 of 32 questions, including the unanswerable ones: 18 were used to design it (run on its prototype), 14 were new. One "Yes" should have been a "No", although the sentence after it was right.
+- Hindi is weaker: awkward wording, and some answers are missed. Hinglish is answered in Devanagari or not at all.
+- The check proves that the quote is real and has the same figures, not that it supports the sentence. A wrong sentence without figures can pass.
+- Contradictions between documents are not reported.
+- One page uses about 3,900 tokens, an English question about 1,600. Scans, handwriting and long documents are untested.
 
 ## Tests
 

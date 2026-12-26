@@ -2,12 +2,13 @@
 
 Structure-aware, multilingual (English / Hindi / Hinglish) document intelligence and question answering. PatramIQ turns uploaded PDFs into page-cited, grounded answers, and abstains when the evidence is insufficient.
 
-**Status:** Phase 1 (backend foundation) is complete. See [docs/architecture.md](docs/architecture.md) for the architecture, threat model and roadmap.
+**Status (26 December 2026):** the backend is built up to question answering (milestones 6.1 to 6.5), and so is the web frontend ([validation report](docs/frontend-validation.md)). Not done yet: any measurement of quality. Patram 1.5 is connected through an [overlay](docs/processing.md#patram); without it the text of documents is made up. See [docs/architecture.md](docs/architecture.md) for the architecture, threat model and roadmap.
 
 ## Repository layout
 
 ```
 backend/          FastAPI service (app/), tests/, scripts/, Dockerfile
+frontend/         React single-page app (Vite, TypeScript), tests/
 infrastructure/   docker-compose.yml and container config (Postgres TLS + roles, Qdrant)
 docs/             Architecture and decisions
 .github/workflows CI: lint, types, SAST, tests, dependency audit, secret scan, image scan
@@ -24,7 +25,7 @@ uv run pytest                # unit + security tests (no Docker needed)
 uv run ruff check . && uv run mypy app
 ```
 
-### Full stack (API + PostgreSQL + Qdrant)
+### Full stack (web app + API + PostgreSQL + Qdrant)
 
 ```bash
 bash backend/scripts/dev_bootstrap.sh     # dev-only random secrets + TLS certs (gitignored)
@@ -33,7 +34,13 @@ curl http://127.0.0.1:8000/api/v1/health/ready
 cd backend && uv run pytest -m integration
 ```
 
-The API is bound to `127.0.0.1:8000`. Postgres and Qdrant publish no host ports and sit on an internal network with no internet egress.
+The web app is at `http://localhost:3200` (use `localhost`, not `127.0.0.1`: the API accepts only this origin). The API is bound to `127.0.0.1:8000`. Postgres and Qdrant publish no host ports and sit on an internal network with no internet egress.
+
+This is enough for signing in and uploading. **To process documents**, the workers must run too. Do the one-time steps in [docs/indexing.md](docs/indexing.md#setting-it-up), then:
+
+```bash
+docker compose -f infrastructure/docker-compose.yml --profile processing --profile indexing up -d --build --wait
+```
 
 ### Database migrations & integration tests
 ```bash
@@ -91,7 +98,7 @@ docker compose -f infrastructure/docker-compose.yml --profile processing up -d -
 curl -X POST http://localhost:8000/api/v1/documents/$DOC/process -H "Authorization: Bearer $TOKEN"
 ```
 
-**The worker uses a fixture provider: its text is made up, not read from your document.** The Patram adapter does not exist yet.
+**By default the worker uses a fixture provider: its text is made up, not read from your document.** For real text and answers, start the [Patram overlay](docs/processing.md#patram).
 
 ## Indexing (Phase 5)
 Cuts extracted text into chunks and stores their vectors in Qdrant. It starts by itself after an extraction. Setup and operations: [docs/indexing.md](docs/indexing.md). Measuring quality: [docs/evaluation.md](docs/evaluation.md).
@@ -108,6 +115,19 @@ Answers a question from the documents of a workspace, with page citations, or sa
 curl -X POST http://localhost:8000/api/v1/chat/ask -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" -d "{\"workspace_id\": \"$WS\", \"question\": \"...\"}"
 ```
+
+## Frontend
+React app in `frontend/`. Design, rules and milestones: [docs/frontend.md](docs/frontend.md). Needs Node 22.22 or newer.
+
+```bash
+cd frontend
+npm ci
+npm run dev        # http://localhost:3200, use localhost and not 127.0.0.1
+npm run check      # lint, types, tests, production build
+npm run e2e        # browser tests; once before: npx playwright install chromium webkit
+```
+
+Without an Anthropic key, questions end with "Could not answer right now". To try the Ask page for free with a fake model, see [Questions](docs/frontend.md#questions).
 
 ## Authentication contract
 Frontend and client rules (token storage, CSRF headers, single-flight refresh, error codes, throttles, native clients): see [docs/auth-contract.md](docs/auth-contract.md).

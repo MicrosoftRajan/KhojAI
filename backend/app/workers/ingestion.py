@@ -18,6 +18,7 @@ from app.db.session import create_engine, create_session_factory
 from app.services.documents.rendering import render_page
 from app.services.parsing.base import PageParser
 from app.services.parsing.fixture import FixtureParser
+from app.services.parsing.patram import PatramParser
 from app.services.processing.pipeline import IngestionPipeline, PipelineLimits
 from app.services.storage.broker_client import open_input
 from app.workers import runtime
@@ -27,6 +28,12 @@ logger = logging.getLogger("patramiq.ingestion")
 
 
 def build_parser(settings: IngestionSettings) -> PageParser:
+    if settings.parser_provider == "patram":
+        return PatramParser(
+            settings.patram_socket,
+            timeout_s=settings.parse_timeout_s,
+            max_tokens=settings.parse_max_tokens,
+        )
     logger.warning("fixture_parser_active: extracted text is synthetic")
     return FixtureParser()
 

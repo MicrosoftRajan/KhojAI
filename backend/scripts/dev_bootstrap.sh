@@ -37,6 +37,12 @@ if [[ ! -e "$SECRETS/patramiq_anthropic_api_key" ]]; then
   echo "created empty secret: patramiq_anthropic_api_key (put your Anthropic API key in it)"
 fi
 
+# Only for docker-compose.patram.yml.
+if [[ ! -e "$SECRETS/patramiq_patram_api_key" ]]; then
+  : > "$SECRETS/patramiq_patram_api_key"
+  echo "created empty secret: patramiq_patram_api_key (put your Patram API key in it)"
+fi
+
 # What the API gets instead of Qdrant's admin key: read-only, one collection, 90 days.
 python3 "$ROOT/backend/scripts/mint_qdrant_token.py" --keep-valid \
   --secret-file "$SECRETS/patramiq_qdrant_jwt_secret" --out "$SECRETS/patramiq_qdrant_api_token" \
