@@ -169,10 +169,10 @@ def _ask(message, fds, timeout=40, path=SOCKET):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(timeout)
         s.connect(path)
-        socket.send_fds(s, [message], fds)
-        try:
+        try:  # a refused caller may be cut off while it is still sending
+            socket.send_fds(s, [message], fds)
             return s.recv(8192).decode()
-        except ConnectionResetError:
+        except (ConnectionResetError, BrokenPipeError):
             return ""
 
 

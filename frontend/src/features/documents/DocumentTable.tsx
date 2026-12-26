@@ -1,8 +1,9 @@
 import { Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
 import { IconButton } from '../../components/Button';
+import { focusMain } from '../../lib/focus';
 import { count, fileSize, when } from '../../lib/format';
 import { langOf } from '../../lib/language';
 import { TABLET, useMediaQuery } from '../../lib/useMediaQuery';
@@ -58,6 +59,15 @@ function Row({ document, canEdit, wide }: RowProps) {
   if (status.spin && !worked) setWorked(true);
   const ended = worked && ['success', 'warning', 'danger'].includes(status.tone ?? '');
   const [deleting, setDeleting] = useState(false);
+  const row = useRef<HTMLTableRowElement>(null);
+  // A deleted document takes its pressed button away. A layout effect, because it is cleaned up
+  // while the row is still there.
+  useLayoutEffect(() => {
+    const element = row.current;
+    return () => {
+      if (element?.contains(window.document.activeElement)) focusMain();
+    };
+  }, []);
   const { display_name: name, page_count: pages, size_bytes, created_at } = document;
   const added = <time dateTime={created_at}>{when(created_at)}</time>;
   const state = (
@@ -67,7 +77,7 @@ function Row({ document, canEdit, wide }: RowProps) {
     </span>
   );
   return (
-    <tr>
+    <tr ref={row}>
       <td className={CELL}>
         <span role="status" className="sr-only">
           {ended && `${name}: ${status.label}`}
